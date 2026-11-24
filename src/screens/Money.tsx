@@ -5,8 +5,9 @@ import { useApp } from '../lib/context';
 import { addDays, cap1, iso, MON, MON_N, MON_SHORT, money, parseIso, plural, todayIso, WD, ymShift, ymTitle } from '../lib/dates';
 import { bounds, nextPeriod, PAY, periodOf, prevPeriod, reserveState, rowCost, samePeriod, SAVING_CATS, TRANSFER, type PayKey, type Period } from '../lib/money';
 import { vacationPayments } from '../lib/payroll';
-import { addIncome, confirmPayout, deleteExpense, deleteIncome, deleteRow, monthOrNew, undoTransfer, moveRow, payoutFor, payRow, reserveIn, reserveOut, resetExpected, saveRow, saveRowForward, setExpected, summaryFor, unconfirmPayout, unpayRow } from '../lib/moneyActions';
+import { addIncome, confirmPayout, deleteExpense, deleteIncome, addBulkRows, deleteRow, monthOrNew, undoTransfer, moveRow, payoutFor, payRow, reserveIn, reserveOut, resetExpected, saveRow, saveRowForward, setExpected, summaryFor, unconfirmPayout, unpayRow } from '../lib/moneyActions';
 import { payYmOf, setDebtAmount } from '../lib/debts';
+import { parseBulk } from '../lib/bulk';
 import { DEFAULT_PLAN_CATS, DEFAULT_SPEND_CATS, INCOME_SOURCES, type Expense, type Income, type PlanRow } from '../lib/types';
 import { CHECK, Hero, Icon, Sheet, useToast } from '../components/ui';
 
@@ -179,6 +180,8 @@ function PlanTab() {
   const { go } = useApp();
   const today = todayIso();
   const [back, setBack] = useState(0);
+  const [ahead, setAhead] = useState(0);
+  const [bulk, setBulk] = useState(false);
   const [sheet, setSheet] = useState<{ p: Period; what: 'payout' | 'new' | PlanRow } | null>(null);
   const [income, setIncome] = useState<Partial<Income> | null>(null);
   const reserve = reserveState(store.money_months, store.incomes);
@@ -186,7 +189,7 @@ function PlanTab() {
   let first = nextPeriod(periodOf(today));
   for (let i = 0; i < back; i++) first = prevPeriod(first);
   const periods: Period[] = [];
-  for (let q = first, i = 0; i < 6 + back; q = nextPeriod(q), i++) periods.push(q);
+  for (let q = first, i = 0; i < 6 + back + ahead; q = nextPeriod(q), i++) periods.push(q);
   return (
     <>
       <button className="resv" type="button" onClick={() => go({ name: 'reserve' })}>
@@ -200,11 +203,58 @@ function PlanTab() {
         <small>остаток, график погашения, платежи в план ›</small>
       </button>
       <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={() => setBack(back + 1)}>‹ {back ? 'Ещё раньше' : 'Показать текущую и прошлые выплаты'}</button>
+      <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setBulk(true)}>＋ Платежи списком</button>
       {periods.map((q) => <PlanCard key={q.ym + q.key} q={q} onSheet={(what) => setSheet({ p: q, what })} onVacation={setIncome} />)}
+      <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={() => setAhead(ahead + 6)}>Показать дальше ›</button>
+      {bulk && <BulkSheet onClose={() => setBulk(false)} />}
       {sheet?.what === 'payout' && <PayoutSheet p={sheet.p} onClose={() => setSheet(null)} />}
       {sheet && sheet.what !== 'payout' && <RowSheet key={sheet.what === 'new' ? 'new' : sheet.what.id} p={sheet.p} row={sheet.what === 'new' ? null : sheet.what} onClose={() => setSheet(null)} />}
       {income && <IncomeSheet key="preset" income={null} preset={income} onClose={() => setIncome(null)} />}
     </>
+  );
+}
+
+/** Платежи списком: строка «месяц; название; сумма; примечание» — разовый платёж в выплате этого месяца. */
+function BulkSheet({ onClose }: { onClose: () => void }) {
+  const store = useStore();
+  const toast = useToast();
+  const cats = usePlanCats();
+  const [text, setText] = useState('');
+  const [key, setKey] = useState<PayKey>('zp');
+  const [cat, setCat] = useState(cats.includes('Страхование') ? 'Страхование' : cats[0]);
+  const [busy, setBusy] = useState(false);
+  const { rows, errors } = parseBulk(text, key);
+  const byMonth = new Map<string, typeof rows>();
+  for (const r of rows) byMonth.set(r.payYm, [...(byMonth.get(r.payYm) || []), r]);
+  const save = async () => {
+    if (!rows.length || errors.length || busy) return;
+    setBusy(true);
+    try { await addBulkRows(store, key, cat, rows); toast(`Добавлено ${rows.length} ${plural(rows.length, 'платёж', 'платежа', 'платежей')}`); onClose(); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Sheet open onClose={onClose}>
+      <h3>Платежи списком</h3>
+      <span className="mini">Каждая строка — один разовый платёж: <b>месяц; название; сумма; примечание</b>. Месяц — когда платишь: 12.2026 или «декабрь 2026». Примечание можно не писать.</span>
+      <textarea className="field" rows={8} value={text} placeholder={'12.2026; Страховка Глория; 3000; закрыть взнос 25.12.2026\n01.2027; Страховка Виталити; 3357'} onChange={(e) => setText(e.target.value)} />
+      <div className="row">
+        <label className="lbl">С какой выплаты<select className="field" value={key} onChange={(e) => setKey(e.target.value as PayKey)}><option value="zp">Зарплата (13-го)</option><option value="avans">Аванс (28-го)</option></select></label>
+        <label className="lbl">Категория<select className="field" value={cat} onChange={(e) => setCat(e.target.value)}>{cats.map((c) => <option key={c}>{c}</option>)}</select></label>
+      </div>
+      {errors.map((e) => <span key={e} className="err">{e}</span>)}
+      {rows.length > 0 && (
+        <div className="cats">
+          <span className="lbl-t">Проверь: {rows.length} {plural(rows.length, 'платёж', 'платежа', 'платежей')} на {money(rows.reduce((a, r) => a + r.sum, 0))}</span>
+          {[...byMonth.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([ym, list]) => (
+            <div key={ym} style={{ paddingBottom: 6 }}>
+              <div className="kv"><b>{ymTitle(ym)} · {PAY[key].name.toLowerCase()}</b><b>{money(list.reduce((a, r) => a + r.sum, 0))}</b></div>
+              {list.map((r, i) => <div key={i} className="kv mini"><span>{r.name}{r.note ? ` · ${r.note}` : ''}</span><span>{money(r.sum)}</span></div>)}
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="row"><button className="btn primary" type="button" disabled={!rows.length || errors.length > 0 || busy} onClick={save}>{busy ? 'Добавляю…' : 'Добавить в план'}</button><button className="btn ghost" type="button" onClick={onClose}>Отмена</button></div>
+    </Sheet>
   );
 }
 
@@ -257,7 +307,7 @@ function PayRow({ r, p, onEdit }: { r: PlanRow; p: Period; onEdit: () => void })
   return (
     <div className={'payrow' + (r.paid ? ' on' : '') + (r.reserve && r.paid ? ' res' : '')}>
       <button type="button" className="cb" aria-label={(r.paid ? 'Снять оплату: ' : 'Оплачено: ') + r.name} onClick={tick}>{r.paid ? CHECK : null}</button>
-      <button type="button" className="nm" onClick={onEdit}>{r.name}<small>{r.cat}{r.reserve && r.paid ? <span className="tagr"> · из резерва</span> : null}{r.paid && r.paid_on ? ` · ${short(r.paid_on)}` : ''}{r.once ? ' · разовый' : ''}</small></button>
+      <button type="button" className="nm" onClick={onEdit}>{r.name}{r.note && <small style={{ fontStyle: 'italic' }}>{r.note}</small>}<small>{r.cat}{r.reserve && r.paid ? <span className="tagr"> · из резерва</span> : null}{r.paid && r.paid_on ? ` · ${short(r.paid_on)}` : ''}{r.once ? ' · разовый' : ''}</small></button>
       <span className="sm">{money(rowCost(r))}</span>
     </div>
   );
@@ -364,6 +414,7 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
   const [paidSum, setPaidSum] = useState(row?.paid ? String(row.paid_sum ?? row.sum) : '');
   const [cat, setCat] = useState(row?.cat || cats[0]);
   const [once, setOnce] = useState(!!row?.once);
+  const [memo, setMemo] = useState(row?.note || '');
   const [forward, setForward] = useState(!row?.once);
   const [busy, setBusy] = useState(false);
   const num = (s: string) => Number(s.replace(/\s/g, '').replace(',', '.'));
@@ -372,6 +423,7 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
     if (!ok || busy) return;
     setBusy(true);
     const next: PlanRow = { ...(row || { id: crypto.randomUUID(), paid: false }), name: name.trim(), sum: num(sum), cat, once };
+    if (memo.trim()) next.note = memo.trim(); else delete next.note;
     if (!next.paid) delete next.reserve;
     if (next.paid) next.paid_sum = num(paidSum) || next.sum;
     // Платёж по долгу: сумма меняется только в этом месяце, и график долга её учитывает.
@@ -388,6 +440,7 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
         {row?.paid && <label className="lbl">Оплачено, ₽<input className="field" inputMode="decimal" value={paidSum} onChange={(e) => setPaidSum(e.target.value)} /></label>}
       </div>
       <label className="lbl" style={{ flex: 'none' }}>Категория<select className="field" value={cat} onChange={(e) => setCat(e.target.value)}>{cats.map((c) => <option key={c}>{c}</option>)}</select></label>
+      <label className="lbl" style={{ flex: 'none' }}>Примечание<input className="field" value={memo} placeholder="Например: закрыть взнос 25.12" onChange={(e) => setMemo(e.target.value)} /></label>
       <label className="toggle-row"><input type="checkbox" className="check" checked={once} onChange={(e) => setOnce(e.target.checked)} /><span>Разовый<br /><small className="mini">в следующий месяц не переносится</small></span></label>
       {row?.debt && <span className="mini">Платёж по долгу: сумма поменяется только в этом месяце, график долга пересчитается.</span>}
       {!once && !row?.debt && <label className="toggle-row"><input type="checkbox" className="check" checked={forward} onChange={(e) => setForward(e.target.checked)} /><span>И в следующих месяцах<br /><small className="mini">{note || 'постоянный платёж: новая сумма и название — дальше тоже'}</small></span></label>}

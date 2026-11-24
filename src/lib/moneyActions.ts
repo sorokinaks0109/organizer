@@ -38,7 +38,7 @@ export async function payRow(store: Store, p: Period, row: PlanRow, sum = row.su
 }
 
 export async function unpayRow(store: Store, p: Period, row: PlanRow) {
-  await saveMonth(store, p.ym, (m) => { m.plan[p.key] = (m.plan[p.key] || []).map((r) => (r.id === row.id ? { id: r.id, name: r.name, sum: r.sum, cat: r.cat, paid: false, reserve: r.reserve, once: r.once, ...(r.debt ? { debt: r.debt } : {}) } : r)); });
+  await saveMonth(store, p.ym, (m) => { m.plan[p.key] = (m.plan[p.key] || []).map((r) => (r.id === row.id ? { id: r.id, name: r.name, sum: r.sum, cat: r.cat, paid: false, reserve: r.reserve, once: r.once, ...(r.debt ? { debt: r.debt } : {}), ...(r.note ? { note: r.note } : {}) } : r)); });
   if (row.debt && row.debt_principal) await debtPaid(store, row.debt, row.debt_principal, -1);
   await store.remove('expenses', { plan_ref: planRef(p, row.id) });
 }
@@ -93,6 +93,17 @@ export async function undoTransfer(store: Store, i: Income) {
   } else {
     const pair = store.expenses.find((e) => e.kind === 'saving' && e.category === 'Резерв' && e.spent_on === i.got_on && Number(e.amount) === amt);
     if (pair) await store.remove('expenses', { id: pair.id });
+  }
+}
+
+/** Платежи списком: разовые строки в нужные месяцы; то, что в месяцах уже есть, остаётся. */
+export async function addBulkRows(store: Store, key: PayKey, cat: string, rows: { planYm: string; name: string; sum: number; note: string | null }[]) {
+  const byYm = new Map<string, typeof rows>();
+  for (const r of rows) byYm.set(r.planYm, [...(byYm.get(r.planYm) || []), r]);
+  for (const ym of [...byYm.keys()].sort()) {
+    await saveMonth(store, ym, (m) => {
+      m.plan[key] = [...(m.plan[key] || []), ...byYm.get(ym)!.map((r) => ({ id: crypto.randomUUID(), name: r.name, sum: r.sum, cat, paid: false, once: true, ...(r.note ? { note: r.note } : {}) }))];
+    });
   }
 }
 
@@ -212,7 +223,7 @@ export async function deleteExpense(store: Store, e: Expense) {
   if (e.kind === 'payment' && e.plan_ref) {
     const [ym, key, rowId] = e.plan_ref.split(':') as [string, PayKey, string];
     const was = monthOrNew(store, ym).plan[key]?.find((r) => r.id === rowId);
-    await saveMonth(store, ym, (m) => { m.plan[key] = (m.plan[key] || []).map((r) => (r.id === rowId ? { id: r.id, name: r.name, sum: r.sum, cat: r.cat, paid: false, reserve: r.reserve, once: r.once, ...(r.debt ? { debt: r.debt } : {}) } : r)); });
+    await saveMonth(store, ym, (m) => { m.plan[key] = (m.plan[key] || []).map((r) => (r.id === rowId ? { id: r.id, name: r.name, sum: r.sum, cat: r.cat, paid: false, reserve: r.reserve, once: r.once, ...(r.debt ? { debt: r.debt } : {}), ...(r.note ? { note: r.note } : {}) } : r)); });
     if (was?.debt && was.debt_principal) await debtPaid(store, was.debt, was.debt_principal, -1);
   }
 }
