@@ -218,3 +218,19 @@ label.btn { cursor: pointer; }
 .tl.xmas { --sc: #2c7a5a; --sd: #1f5f46; --sp: #e3f1ea; }
 .tl.xmas small { color: #2c7a5a; }
 .wd b .star { font-style: normal; font-size: 10px; color: #d9a400; margin-left: 1px; vertical-align: super; }
+
+/* Вид «Месяц» на главном экране: сетка с коротким списком дел и событий под каждым числом. */
+.seg { display: flex; gap: 4px; background: var(--surface); border-radius: 12px; padding: 3px; align-self: center; }
+.seg button { border: 0; background: none; border-radius: 9px; padding: 6px 16px; font: inherit; font-size: 14px; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; background: var(--surface); border-radius: 18px; padding: 8px 5px; touch-action: pan-y; }
+.month .mh { text-align: center; font-size: 11px; color: var(--muted); padding-bottom: 2px; }
+.md { border: 0; background: none; border-radius: 10px; padding: 4px 1px 5px; min-height: 74px; display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-width: 0; text-align: left; color: var(--ink); }
+.md b { font-size: 14px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+.md.today b { color: var(--accent); }
+.md.out { opacity: .4; }
+.md[aria-pressed="true"] { background: color-mix(in srgb, var(--ink) 9%, transparent); outline: 2px solid var(--ink); outline-offset: -2px; }
+.md .mb { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 9.5px; line-height: 1.2; padding: 1px 2px; border-radius: 4px; overflow: hidden; overflow-wrap: anywhere; hyphens: auto; background: var(--sp); color: var(--sd); }
+.md .mb.bd { font-weight: 600; }
+.md .more { font-size: 9.5px; color: var(--muted); text-align: center; }
+.md .star { font-style: normal; font-size: 9px; color: #e0a100; margin-left: 1px; vertical-align: top; }

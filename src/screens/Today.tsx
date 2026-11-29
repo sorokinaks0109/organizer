@@ -3,7 +3,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../lib/store';
 import { useApp } from '../lib/context';
 import { classify, isCancelled, SUB_NUM } from '../lib/gcal';
-import { addDays, cap1, greeting, iso, MON, money, parseIso, plural, todayIso, WD, WD_FULL } from '../lib/dates';
+import { addDays, cap1, greeting, iso, MON, MON_N, money, parseIso, plural, todayIso, WD, WD_FULL } from '../lib/dates';
 import { nextPeriod, PAY, periodOf, type Period } from '../lib/money';
 import { vacationPayments } from '../lib/payroll';
 import { payoutFor, summaryFor } from '../lib/moneyActions';
@@ -40,11 +40,20 @@ export function Today() {
     if (!starOn(mp, day) && starOn(next, day)) toast(`★ День засчитан! ${starsCount(next)} из ${next.goal}`);
   };
   const x0 = useRef<number | null>(null);
+  // Вид «Неделя» или «Месяц» — запоминается на этом телефоне.
+  const [mode, setModeRaw] = useState<'week' | 'month'>(() => { try { return localStorage.getItem('org.today.mode') === 'month' ? 'month' : 'week'; } catch { return 'week'; } });
+  const setMode = (m: 'week' | 'month') => { setModeRaw(m); try { localStorage.setItem('org.today.mode', m); } catch { /* не обязательно */ } };
 
   const d = parseIso(day);
   const monday = addDays(d, -((d.getDay() + 6) % 7));
   const week = Array.from({ length: 7 }, (_, i) => iso(addDays(monday, i)));
   const shiftWeek = (n: number) => setDay(iso(addDays(d, n * 7)));
+  const shiftMonth = (n: number) => { const m = new Date(d.getFullYear(), d.getMonth() + n, 1); setDay(iso(m)); };
+  const shift = (n: number) => (mode === 'month' ? shiftMonth(n) : shiftWeek(n));
+  const m1 = new Date(d.getFullYear(), d.getMonth(), 1);
+  const gridStart = addDays(m1, -((m1.getDay() + 6) % 7));
+  const gridDays = Array.from({ length: 42 }, (_, i) => iso(addDays(gridStart, i)));
+  const monthDays = gridDays.slice(0, Math.ceil((gridDays.filter((x) => x <= iso(new Date(d.getFullYear(), d.getMonth() + 1, 0))).length) / 7) * 7);
   const rel = Math.round((d.getTime() - parseIso(tKey).getTime()) / 864e5);
   const title = rel === 0 ? 'Сегодня' : rel === 1 ? 'Завтра' : rel === -1 ? 'Вчера' : `${cap1(WD_FULL[d.getDay()])}, ${d.getDate()} ${MON[d.getMonth()]}`;
 
@@ -132,6 +141,19 @@ export function Today() {
     toast(`${leftover.length} ${plural(leftover.length, 'дело перенесено', 'дела перенесены', 'дел перенесено')} на завтра`);
   };
   const noDate = store.items.filter((t) => t.kind === 'task' && !t.done && !t.due_date);
+  // Коротко, что стоит на день: дни рождения первыми, потом по времени.
+  const dayBits = (x: string) => {
+    const bits: { key: string; text: string; color: string; bday?: boolean }[] = [];
+    for (const e of eventsOn(x)) {
+      if (isCancelled(e.title)) continue;
+      const c = classify(e, store.event_links, store.areas, store.projects);
+      const a = areaOf(c.area);
+      const bday = /день рожд|🎂|д\.?\s?р\.?\b/i.test(e.title) || a?.name === 'Дни рождения';
+      bits.push({ key: (bday ? '0' : '1') + (e.time || '00:00'), text: bday ? '🎂 ' + shortBday(e.title) : shortTitle(e.title), color: a?.color || 'gray', bday });
+    }
+    for (const t of tasksOn(x)) if (!t.done) bits.push({ key: '1' + (t.due_time || '99'), text: shortTitle(t.title), color: areaOf(t.area_id)?.color || 'gray' });
+    return bits.sort((p, q) => p.key.localeCompare(q.key));
+  };
   const busy = (x: string) => tasksOn(x).filter((t) => !t.done).length + new Set(eventsOn(x).filter((e) => !isCancelled(e.title)).map((e) => e.id)).size;
 
   return (
@@ -145,19 +167,43 @@ export function Today() {
       </div>
       <HealthStrip />
       <div className="week-nav">
-        <button className="ibtn" type="button" aria-label="Прошлая неделя" onClick={() => shiftWeek(-1)}><Icon name="back" /></button>
-        <button className="btn ghost" type="button" style={{ padding: 0 }} onClick={() => setDay(tKey)}>{monday.getDate()} {MON[monday.getMonth()]} — {addDays(monday, 6).getDate()} {MON[addDays(monday, 6).getMonth()]}</button>
-        <button className="ibtn" type="button" aria-label="Следующая неделя" onClick={() => shiftWeek(1)}><Icon name="next" /></button>
+        <button className="ibtn" type="button" aria-label={mode === 'month' ? 'Прошлый месяц' : 'Прошлая неделя'} onClick={() => shift(-1)}><Icon name="back" /></button>
+        <button className="btn ghost" type="button" style={{ padding: 0 }} onClick={() => setDay(tKey)}>{mode === 'month' ? `${MON_N[d.getMonth()]} ${d.getFullYear()}` : `${monday.getDate()} ${MON[monday.getMonth()]} — ${addDays(monday, 6).getDate()} ${MON[addDays(monday, 6).getMonth()]}`}</button>
+        <button className="ibtn" type="button" aria-label={mode === 'month' ? 'Следующий месяц' : 'Следующая неделя'} onClick={() => shift(1)}><Icon name="next" /></button>
       </div>
+      <div className="seg" role="group" aria-label="Вид">
+        <button type="button" aria-pressed={mode === 'week'} onClick={() => setMode('week')}>Неделя</button>
+        <button type="button" aria-pressed={mode === 'month'} onClick={() => setMode('month')}>Месяц</button>
+      </div>
+      {mode === 'month' ? (
+        <div className="month" role="group" aria-label="Дни месяца"
+          onTouchStart={(e) => { x0.current = e.touches[0].clientX; }}
+          onTouchEnd={(e) => { if (x0.current == null) return; const dx = e.changedTouches[0].clientX - x0.current; x0.current = null; if (Math.abs(dx) > 50) shift(dx < 0 ? 1 : -1); }}>
+          {['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'].map((w) => <span key={w} className="mh">{w}</span>)}
+          {monthDays.map((x) => {
+            const list = dayBits(x);
+            const out = x.slice(0, 7) !== day.slice(0, 7);
+            return (
+              <button key={x} type="button" className={'md' + (x === tKey ? ' today' : '') + (out ? ' out' : '')} aria-pressed={x === day} onClick={() => setDay(x)}
+                aria-label={`${parseIso(x).getDate()} ${MON[parseIso(x).getMonth()]}: ${list.length ? list.map((b) => b.text).join(', ') : 'ничего'}`}>
+                <b>{parseIso(x).getDate()}{starOn(mp, x) ? <i className="star">★</i> : null}</b>
+                {list.slice(0, 3).map((b, i) => <span key={i} className={'mb' + (b.bday ? ' bd' : '')} style={sc(b.color)}>{b.text}</span>)}
+                {list.length > 3 && <span className="more">+{list.length - 3}</span>}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
       <div className="week" role="group" aria-label="Дни недели"
         onTouchStart={(e) => { x0.current = e.touches[0].clientX; }}
-        onTouchEnd={(e) => { if (x0.current == null) return; const dx = e.changedTouches[0].clientX - x0.current; x0.current = null; if (Math.abs(dx) > 50) shiftWeek(dx < 0 ? 1 : -1); }}>
+        onTouchEnd={(e) => { if (x0.current == null) return; const dx = e.changedTouches[0].clientX - x0.current; x0.current = null; if (Math.abs(dx) > 50) shift(dx < 0 ? 1 : -1); }}>
         {week.map((x) => (
           <button key={x} type="button" className={'wd' + (x === tKey ? ' today' : '')} aria-pressed={x === day} onClick={() => setDay(x)}>
             {WD[parseIso(x).getDay()]}<b>{parseIso(x).getDate()}{starOn(mp, x) ? <i className="star">★</i> : null}</b><span className="dots">{Array.from({ length: Math.min(3, busy(x)) }, (_, i) => <i key={i} />)}</span>
           </button>
         ))}
       </div>
+      )}
       {inPlanMonth && mp && (
         <button type="button" className="advent" onClick={() => setPlanEdit(true)}>
           <span className="advent-t">🎄 Новогодний декабрь · ★ {starsCount(mp)} из {mp.goal} до подарка: {mp.gift}</span>
@@ -188,6 +234,17 @@ export function Today() {
       </Sheet>
     </>
   );
+}
+
+/** «Балет: тренировка №15 из 16» → «Балет №15»; длинное обрезается в клетке. */
+function shortTitle(t: string) {
+  const num = t.match(SUB_NUM)?.[1];
+  const head = t.split(/[:(—–]| - /)[0].trim() || t;
+  return num ? `${head} №${num}` : head;
+}
+/** «День рождения Маши» → «Маши», «🎂 Мама» → «Мама». */
+function shortBday(t: string) {
+  return t.replace(/🎂/g, '').replace(/день\s+рождения|д\.?\s?р\.?\b/gi, '').replace(/^[\s:,—–-]+|[\s:,—–-]+$/g, '').trim() || 'День рождения';
 }
 
 /** План месяца на неделю: по строке на пункт, время в начале по желанию («08:00 Учёба»). */
