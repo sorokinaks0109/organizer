@@ -15,6 +15,8 @@ const REMIND: Record<string, string> = { now: 'в момент начала', '1
 // У события на весь день напоминание бывает только заранее: накануне в 9:00, за 2 дня, за неделю.
 const REMIND_ALLDAY: Record<string, string> = { day: 'накануне в 9:00', '2d': 'за 2 дня в 9:00', week: 'за неделю', none: 'без напоминания' };
 
+const tzName = (tz?: string | null) => (tz ? ({ 'Europe/Moscow': 'Москва/Питер', 'Asia/Krasnoyarsk': 'Красноярск' } as Record<string, string>)[tz] || tz.split('/')[1]?.replace('_', ' ') : 'как в телефоне');
+
 function RemindSel({ value, allDay, onChange }: { value: string | null; allDay: boolean; onChange: (v: string | null) => void }) {
   const opts = allDay ? REMIND_ALLDAY : REMIND;
   return (
@@ -264,6 +266,14 @@ function PreviewCard({ p, newProjects, onChange, onRemove }: { p: Parsed; newPro
           <input type="date" aria-label="Дата" value={p.date} onChange={(e) => onChange({ date: e.target.value })} />
           <input type="time" aria-label="Начало" value={p.start ?? ''} onChange={(e) => onChange({ start: e.target.value || null })} />
           <span className="mini">{[p.start ? null : 'весь день', p.repeat ? REPEAT[p.repeat] : null].filter(Boolean).join(' · ')}</span>
+        </div>
+      )}
+      {p.type === 'event' && (
+        <div className="pv-row">
+          <span className="mini">по</span>
+          <input type="date" aria-label="Дата окончания" value={p.end_date ?? ''} min={p.date} onChange={(e) => onChange({ end_date: e.target.value && e.target.value > p.date ? e.target.value : null })} />
+          <input type="time" aria-label="Окончание" value={p.end ?? ''} onChange={(e) => onChange({ end: e.target.value || null })} />
+          {(p.tz || p.end_tz) && <span className="mini">время местное: {tzName(p.tz)}{p.end_tz && p.end_tz !== p.tz ? ` → ${tzName(p.end_tz)}` : ''}</span>}
         </div>
       )}
       {p.type === 'event' && <div className="pv-row"><RemindSel value={p.remind} allDay={!p.start} onChange={(v) => onChange({ remind: v })} /></div>}

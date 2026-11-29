@@ -177,17 +177,22 @@ Deno.serve(handle(async (req) => {
     }
     case 'create': {
       const token = await accessToken(userId);
-      const e = body.event as { title: string; date: string; start?: string | null; end?: string | null; repeat?: string | null; remind?: string | null; attendees?: string[]; timeZone?: string; family?: boolean; note?: string };
+      const e = body.event as { title: string; date: string; endDate?: string | null; start?: string | null; end?: string | null; tz?: string | null; endTz?: string | null; repeat?: string | null; remind?: string | null; attendees?: string[]; timeZone?: string; family?: boolean; note?: string };
       const tz = e.timeZone || 'Europe/Moscow';
+      // Событие может идти несколько дней (endDate), а у рейса начало и конец — в разных часовых поясах (tz, endTz).
+      const endDay = e.endDate && e.endDate > e.date ? e.endDate : e.date;
       let start: Record<string, string>, end: Record<string, string>;
       if (e.start) {
         const [h, m] = e.start.split(':').map(Number);
-        const endT = e.end && e.end > e.start ? e.end : `${String(Math.min(h + 1, 23)).padStart(2, '0')}:${String(h >= 23 ? 59 : m).padStart(2, '0')}`;
-        start = { dateTime: `${e.date}T${e.start}:00`, timeZone: tz };
-        end = { dateTime: `${e.date}T${endT}:00`, timeZone: tz };
+        const sameDayDefault = `${String(Math.min(h + 1, 23)).padStart(2, '0')}:${String(h >= 23 ? 59 : m).padStart(2, '0')}`;
+        const endT = e.end ? e.end : endDay > e.date ? e.start : sameDayDefault;
+        const tzStart = e.tz || tz, tzEnd = e.endTz || e.tz || tz;
+        start = { dateTime: `${e.date}T${e.start}:00`, timeZone: tzStart };
+        end = { dateTime: `${endDay}T${endT}:00`, timeZone: tzEnd };
+        // Тот же пояс и конец раньше начала — значит, конец на следующий день (ночной рейс, вечеринка).
+        if (tzStart === tzEnd && endDay === e.date && endT <= e.start) end = { dateTime: `${plusDays(e.date, 1)}T${endT}:00`, timeZone: tzEnd };
       } else {
-        const next = new Date(`${e.date}T00:00:00Z`); next.setUTCDate(next.getUTCDate() + 1);
-        start = { date: e.date }; end = { date: next.toISOString().slice(0, 10) };
+        start = { date: e.date }; end = { date: plusDays(endDay, 1) };
       }
       const allDay = !e.start;
       const reminders = remindersFor(e.remind, allDay);

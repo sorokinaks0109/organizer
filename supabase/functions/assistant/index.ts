@@ -77,6 +77,8 @@ ${health}
 - Формулируй коротко и по-деловому, сохраняя имена и цифры. Исправь явные ошибки распознавания речи: повторы слов («исправь исправь»), оговорки («20 29 декабря» — это 29 декабря), похожие по звучанию слова. Ничего не выдумывай.
 - Относительные даты («завтра», «в пятницу», «к среде», «до 9.11») переводи в YYYY-MM-DD, ближайшую будущую. Время — HH:MM.
 - Слова «поставь в календарь», «напомни», «повторять» не включай в название — переводи в поля.
+- Событие на несколько дней («с 7 по 10 декабря командировка», отпуск, поездка) — ОДНА запись event: date — первый день, end_date — последний; без времени — на весь день.
+- Билеты и рейсы (скриншот брони): каждый рейс — отдельный event «✈ Красноярск → Санкт-Петербург, рейс …»: date и start — вылет, end_date и end — прилёт, время как на билете (местное); tz — часовой пояс города вылета, end_tz — города прилёта (IANA: Европейская Россия и Петербург — Europe/Moscow, Красноярск — Asia/Krasnoyarsk, Новосибирск — Asia/Novosibirsk, Иркутск — Asia/Irkutsk, Екатеринбург — Asia/Yekaterinburg). Если по датам рейсов видна поездка — добавь ещё одно событие на весь день с date…end_date («Командировка в Санкт-Петербург», если так сказано, иначе «Поездка в …»). Код брони — в title.
 - День рождения — event на весь день (start null), repeat YEARLY, название «🎂 День рождения: Имя». Если перечислено несколько дней рождения — отдельная запись на каждого. Дата — ближайшая будущая, полностью YYYY-MM-DD.
 - «Мне и Мите» → people: [id Мити]. «Всей семье» → все люди.
 - Отпускные по умолчанию target "reserve" (их откладывают на будущие платежи). Если сказано «отложить на …» про желание — target "wish". Иначе target "live".
@@ -91,7 +93,7 @@ ${health}
 Ответь только JSON без пояснений:
 {"items":[
  {"type":"task","title":"...","area_id":"id"|null,"project_id":"id"|null,"new_project":null,"date":"YYYY-MM-DD"|null,"time":"HH:MM"|null,"calendar":false,"people":[],"remind":null},
- {"type":"event","title":"...","area_id":"id"|null,"project_id":"id"|null,"new_project":null,"date":"YYYY-MM-DD","start":"HH:MM"|null,"end":"HH:MM"|null,"repeat":null,"remind":null,"people":[]},
+ {"type":"event","title":"...","area_id":"id"|null,"project_id":"id"|null,"new_project":null,"date":"YYYY-MM-DD","end_date":"YYYY-MM-DD"|null,"start":"HH:MM"|null,"end":"HH:MM"|null,"tz":null,"end_tz":null,"repeat":null,"remind":null,"people":[]},
  {"type":"note","title":"...","area_id":"id"|null,"project_id":"id"|null,"new_project":null},
  {"type":"expense","what":"...","amount":число,"category":"...","wb":false,"date":"YYYY-MM-DD"|null},
  {"type":"income","what":"...","amount":число,"source":"...","date":"YYYY-MM-DD"|null,"target":"live"},

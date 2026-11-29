@@ -59,7 +59,7 @@ export type GEvent = {
 /** Что вернул разбор голоса. */
 export type Parsed =
   | { type: 'task'; title: string; area_id: string | null; project_id: string | null; date: string | null; time: string | null; calendar?: boolean; people?: string[]; remind?: string | null }
-  | { type: 'event'; title: string; area_id: string | null; project_id: string | null; date: string; start: string | null; end: string | null; repeat: string | null; remind: string | null; people?: string[] }
+  | { type: 'event'; title: string; area_id: string | null; project_id: string | null; date: string; end_date?: string | null; start: string | null; end: string | null; tz?: string | null; end_tz?: string | null; repeat: string | null; remind: string | null; people?: string[] }
   | { type: 'note'; title: string; area_id: string | null; project_id: string | null }
   | { type: 'expense'; what: string; amount: number; category: string; wb?: boolean; date: string | null }
   | { type: 'income'; what: string; amount: number; source: string; date: string | null; target?: 'live' | 'reserve' | 'wish'; wish_id?: string | null }

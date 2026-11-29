@@ -96,6 +96,9 @@ export async function parseVoice(text: string, store: Store, preferArea?: string
   // Траты и доходы не бывают в будущем: если нейросеть перенесла на них дату события — ставим сегодня.
   const okS = (v: unknown) => (typeof v === 'string' && v in PROJECT_STATUS ? (v as ProjectStatus) : null);
   const pastD = (v: unknown) => { const x = okD(v); return x && x <= todayIso() ? x : null; };
+  // Конец многодневного события — не раньше начала; часовой пояс — только настоящий (Europe/Moscow, Asia/Krasnoyarsk…).
+  const endD = (from: unknown, v: unknown) => { const a = okD(from), b = okD(v); return a && b && b > a ? b : null; };
+  const okTz = (v: unknown) => { if (typeof v !== 'string' || !v.includes('/')) return null; try { new Intl.DateTimeFormat('ru', { timeZone: v }); return v; } catch { return null; } };
   const okT = (v: unknown) => (typeof v === 'string' && /^\d{2}:\d{2}$/.test(v) ? v : null);
   const area = (v: unknown) => (typeof v === 'string' && ids.has(v) ? v : preferArea ?? null);
   // Дела новой записи могут относиться к проекту, который создаётся в этой же фразе: ссылка «new:<название>».
@@ -120,7 +123,7 @@ export async function parseVoice(text: string, store: Store, preferArea?: string
     const t = raw.type;
     if ((t === 'task' || t === 'note' || t === 'wish') && !raw.title) continue;
     if (t === 'task') out.push({ type: 'task', title: String(raw.title), area_id: area(raw.area_id), project_id: proj(raw.project_id, raw.new_project), date: okD(raw.date), time: okT(raw.time), calendar: !!raw.calendar, people: ppl(raw.people), remind: REMINDS.includes(raw.remind as string) ? (raw.remind as string) : null });
-    else if (t === 'event' && raw.title && okD(raw.date)) out.push({ type: 'event', title: String(raw.title), area_id: area(raw.area_id), project_id: proj(raw.project_id, raw.new_project), date: okD(raw.date)!, start: okT(raw.start), end: okT(raw.end), repeat: ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(raw.repeat as string) ? (raw.repeat as string) : null, remind: REMINDS.includes(raw.remind as string) ? (raw.remind as string) : null, people: ppl(raw.people) });
+    else if (t === 'event' && raw.title && okD(raw.date)) out.push({ type: 'event', title: String(raw.title), area_id: area(raw.area_id), project_id: proj(raw.project_id, raw.new_project), date: okD(raw.date)!, end_date: endD(raw.date, raw.end_date), start: okT(raw.start), end: okT(raw.end), tz: okTz(raw.tz), end_tz: okTz(raw.end_tz), repeat: ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(raw.repeat as string) ? (raw.repeat as string) : null, remind: REMINDS.includes(raw.remind as string) ? (raw.remind as string) : null, people: ppl(raw.people) });
     else if (t === 'note') out.push({ type: 'note', title: String(raw.title), area_id: area(raw.area_id), project_id: proj(raw.project_id, raw.new_project) });
     else if (t === 'expense' && Number(raw.amount) > 0) out.push({ type: 'expense', what: String(raw.what || 'Без названия'), amount: Math.round(Number(raw.amount)), category: String(raw.category || 'Прочее'), wb: !!raw.wb, date: pastD(raw.date) });
     else if (t === 'income' && Number(raw.amount) > 0) {
@@ -163,7 +166,7 @@ export async function parseVoice(text: string, store: Store, preferArea?: string
   return out;
 }
 
-export async function createCalendarEvent(e: { title: string; date: string; start?: string | null; end?: string | null; repeat?: string | null; remind?: string | null; attendees?: string[]; note?: string }) {
+export async function createCalendarEvent(e: { title: string; date: string; endDate?: string | null; start?: string | null; end?: string | null; tz?: string | null; endTz?: string | null; repeat?: string | null; remind?: string | null; attendees?: string[]; note?: string }) {
   return callFn<{ id: string; link: string; calendarId: string }>('gcal', { action: 'create', event: { ...e, timeZone: TZ } });
 }
 
@@ -197,7 +200,7 @@ export async function saveParsed(input: Parsed[], store: Store): Promise<string>
           await store.upsert('event_links', { event_id: ev.id, area_id: p.area_id, project_id: p.project_id });
         }
       } else if (p.type === 'event') {
-        const ev = await createCalendarEvent({ title: p.title, date: p.date, start: p.start, end: p.end, repeat: p.repeat, remind: p.remind, attendees: emails(p.people) });
+        const ev = await createCalendarEvent({ title: p.title, date: p.date, endDate: p.end_date ?? null, start: p.start, end: p.end, tz: p.tz ?? null, endTz: p.end_tz ?? null, repeat: p.repeat, remind: p.remind, attendees: emails(p.people) });
         await store.upsert('event_links', { event_id: ev.id, area_id: p.area_id, project_id: p.project_id });
         saved++;
       } else if (p.type === 'expense') {
