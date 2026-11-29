@@ -13,6 +13,7 @@ import { TaskCard } from '../components/Rows';
 import { Tiles } from './Areas';
 import { HealthStrip } from './Health';
 import { IncomeSheet, PayoutSheet } from './Money';
+import { defaultDecember, itemsOn, starOn, starsCount, type MonthPlan } from '../lib/monthPlan';
 
 type Row = { key: string; node: ReactNode };
 
@@ -26,6 +27,18 @@ export function Today() {
   const [undated, setUndated] = useState(false);
   const [showDone, setShowDone] = useState(false);
   const [vacIncome, setVacIncome] = useState<Partial<Income> | null>(null);
+  const [planEdit, setPlanEdit] = useState(false);
+  // «Новогодний декабрь»: пока плана нет — берётся план по умолчанию; сохраняется при первой отметке или правке.
+  const mp: MonthPlan | undefined = store.settings.monthPlan ?? (tKey.slice(0, 7) <= '2026-12' ? defaultDecember() : undefined);
+  const inPlanMonth = !!mp && day.slice(0, 7) === mp.ym;
+  const togglePlan = (text: string) => {
+    if (!mp) return;
+    const cur = new Set(mp.done[day] || []);
+    if (cur.has(text)) cur.delete(text); else cur.add(text);
+    const next = { ...mp, done: { ...mp.done, [day]: [...cur] } };
+    store.saveSettings({ monthPlan: next });
+    if (!starOn(mp, day) && starOn(next, day)) toast(`★ День засчитан! ${starsCount(next)} из ${next.goal}`);
+  };
   const x0 = useRef<number | null>(null);
 
   const d = parseIso(day);
@@ -102,6 +115,13 @@ export function Today() {
       </div>
     ) });
   }
+  for (const it of itemsOn(mp, day)) rows.push({ key: '1' + (it.time || '00:00'), node: (
+    <div className={'tl xmas' + (it.done ? ' done' : '')}>
+      <span className="tm">{it.time || '—'}</span>
+      <button type="button" className="mk" aria-label={(it.done ? 'Вернуть: ' : 'Сделано: ') + it.title} onClick={() => togglePlan(it.text)}>{it.done ? CHECK : null}</button>
+      <button type="button" className="tx" onClick={() => setPlanEdit(true)}><b>{it.title}</b><small>❄ план декабря</small></button>
+    </div>
+  ) });
   rows.sort((a, b) => a.key.localeCompare(b.key));
 
   const openCount = tasksOn(day).filter((t) => !t.done).length + new Set(eventsOn(day).filter((e) => !isCancelled(e.title)).map((e) => e.id)).size + (day === tKey ? overdue.length : 0);
@@ -134,10 +154,16 @@ export function Today() {
         onTouchEnd={(e) => { if (x0.current == null) return; const dx = e.changedTouches[0].clientX - x0.current; x0.current = null; if (Math.abs(dx) > 50) shiftWeek(dx < 0 ? 1 : -1); }}>
         {week.map((x) => (
           <button key={x} type="button" className={'wd' + (x === tKey ? ' today' : '')} aria-pressed={x === day} onClick={() => setDay(x)}>
-            {WD[parseIso(x).getDay()]}<b>{parseIso(x).getDate()}</b><span className="dots">{Array.from({ length: Math.min(3, busy(x)) }, (_, i) => <i key={i} />)}</span>
+            {WD[parseIso(x).getDay()]}<b>{parseIso(x).getDate()}{starOn(mp, x) ? <i className="star">★</i> : null}</b><span className="dots">{Array.from({ length: Math.min(3, busy(x)) }, (_, i) => <i key={i} />)}</span>
           </button>
         ))}
       </div>
+      {inPlanMonth && mp && (
+        <button type="button" className="advent" onClick={() => setPlanEdit(true)}>
+          <span className="advent-t">🎄 Новогодний декабрь · ★ {starsCount(mp)} из {mp.goal} до подарка: {mp.gift}</span>
+          <span className="advent-cal">{Object.keys(mp.days).sort().map((x) => <i key={x} className={(starOn(mp, x) ? 'on' : '') + (x === tKey ? ' now' : '')}>{starOn(mp, x) ? '★' : parseIso(x).getDate()}</i>)}</span>
+        </button>
+      )}
       <div className="daytitle">
         <b>{title}</b>
         <span>{openCount ? `${openCount} ${plural(openCount, 'дело', 'дела', 'дел')}` : rows.length || doneOnDay.length ? 'всё сделано' : ''}</span>
@@ -153,6 +179,7 @@ export function Today() {
         : gConnected === false ? <button className="btn ghost" type="button" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={() => go({ name: 'settings' })}>Подключить Google Календарь →</button> : null}
       {noDate.length > 0 && <button className="linkrow" type="button" onClick={() => setUndated(true)}><b>Без срока</b><span>{noDate.length} {plural(noDate.length, 'дело', 'дела', 'дел')} ›</span></button>}
       <Tiles />
+      {planEdit && mp && <PlanSheet plan={mp} day={day} onClose={() => setPlanEdit(false)} />}
       {payout && <PayoutSheet p={payout} onClose={() => setPayout(null)} />}
       {vacIncome && <IncomeSheet income={null} preset={vacIncome} onClose={() => setVacIncome(null)} />}
       <Sheet open={undated} onClose={() => setUndated(false)}>
@@ -160,5 +187,46 @@ export function Today() {
         <div className="tlist">{noDate.map((t) => <TaskCard key={t.id} t={t} showArea />)}</div>
       </Sheet>
     </>
+  );
+}
+
+/** План месяца на неделю: по строке на пункт, время в начале по желанию («08:00 Учёба»). */
+function PlanSheet({ plan, day, onClose }: { plan: MonthPlan; day: string; onClose: () => void }) {
+  const store = useStore();
+  const toast = useToast();
+  const d0 = parseIso(day);
+  const [mon, setMon] = useState(() => addDays(d0, -((d0.getDay() + 6) % 7)));
+  const days = Array.from({ length: 7 }, (_, i) => iso(addDays(mon, i))).filter((x) => x.slice(0, 7) === plan.ym);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [gift, setGift] = useState(plan.gift);
+  const [goal, setGoal] = useState(String(plan.goal));
+  const val = (x: string) => draft[x] ?? (plan.days[x] || []).join('\n');
+  const save = async () => {
+    const daysNext = { ...plan.days };
+    for (const [x, v] of Object.entries(draft)) daysNext[x] = v.split('\n').map((s) => s.trim()).filter(Boolean);
+    await store.saveSettings({ monthPlan: { ...plan, days: daysNext, gift: gift.trim() || plan.gift, goal: Number(goal) || plan.goal } });
+    toast('План сохранён'); onClose();
+  };
+  return (
+    <Sheet open onClose={onClose}>
+      <h3>🎄 План декабря</h3>
+      <span className="mini">По строке на пункт, время в начале — по желанию: «08:00 Учёба: Метод». Пункты появятся в ленте дня с галочками. Звёздочка дня — когда отмечено не меньше ¾ пунктов. Балет не пиши — он и так из календаря.</span>
+      <div className="week-nav">
+        <button className="ibtn" type="button" aria-label="Прошлая неделя" onClick={() => setMon(addDays(mon, -7))}><Icon name="back" /></button>
+        <b>{mon.getDate()} {MON[mon.getMonth()]} — {addDays(mon, 6).getDate()} {MON[addDays(mon, 6).getMonth()]}</b>
+        <button className="ibtn" type="button" aria-label="Следующая неделя" onClick={() => setMon(addDays(mon, 7))}><Icon name="next" /></button>
+      </div>
+      {!days.length && <span className="mini">Эта неделя вне месяца плана.</span>}
+      {days.map((x) => (
+        <label key={x} className="lbl" style={{ flex: 'none' }}>{cap1(WD_FULL[parseIso(x).getDay()])}, {parseIso(x).getDate()} {MON[parseIso(x).getMonth()]}{starOn(plan, x) ? ' ★' : ''}
+          <textarea className="field" rows={Math.max(2, val(x).split('\n').length)} value={val(x)} onChange={(e) => setDraft({ ...draft, [x]: e.target.value })} />
+        </label>
+      ))}
+      <div className="row">
+        <label className="lbl" style={{ flex: '2 1 160px' }}>Подарок<input className="field" value={gift} onChange={(e) => setGift(e.target.value)} /></label>
+        <label className="lbl">Звёздочек нужно<input className="field" inputMode="numeric" value={goal} onChange={(e) => setGoal(e.target.value)} /></label>
+      </div>
+      <div className="row"><button className="btn primary" type="button" onClick={save}>Сохранить</button><button className="btn ghost" type="button" onClick={onClose}>Отмена</button></div>
+    </Sheet>
   );
 }

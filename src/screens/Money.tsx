@@ -11,6 +11,7 @@ import { parseBulk } from '../lib/bulk';
 import { DEFAULT_PLAN_CATS, DEFAULT_SPEND_CATS, INCOME_SOURCES, type Expense, type Income, type PlanRow } from '../lib/types';
 import { CHECK, Hero, Icon, Sheet, useToast } from '../components/ui';
 
+const ADJUST = 'Сверка';
 const short = (d: string) => { const x = parseIso(d); return `${x.getDate()} ${MON_SHORT[x.getMonth()]}`; };
 const dayLabel = (d: string) => { const x = parseIso(d); return `${x.getDate()} ${MON[x.getMonth()]}, ${WD[x.getDay()]}`; };
 const abbr = (s: string) => s.replace(/[^\p{L}]/gu, '').slice(0, 2) || '·';
@@ -70,6 +71,19 @@ function NowTab() {
   const [showPaid, setShowPaid] = useState(false);
   const [showIncome, setShowIncome] = useState(false);
   const [allSpends, setAllSpends] = useState(false);
+  const toast = useToast();
+  const [check, setCheck] = useState<string | null>(null);
+  // Сколько по органайзеру сейчас на карте: пришедшая выплата и доходы минус оплаченное, траты и отложенное.
+  const onCard = Math.round((s.received ? s.expected : 0) + s.extra - s.paid - s.spent - s.saved);
+  const reconcile = async () => {
+    const actual = Number((check || '').replace(/\s/g, '').replace(',', '.'));
+    if (!Number.isFinite(actual) || check === null || check.trim() === '') return;
+    const delta = Math.round(actual - onCard);
+    if (delta > 0) await store.insert('incomes', { what: 'Сверка с картой', amount: delta, source: ADJUST, got_on: today, target: 'live' });
+    if (delta < 0) await store.insert('expenses', { what: 'Сверка с картой', amount: -delta, category: ADJUST, wb: false, spent_on: today, kind: 'spend' });
+    setCheck(null);
+    toast(delta ? `Выровнено на ${delta > 0 ? '+' : '−'}${money(Math.abs(delta))}` : 'Сходится, ничего не меняла');
+  };
   const nextStart = iso(addDays(parseIso(s.end), 1));
 
   const inRange = (d: string) => d >= s.start && d <= s.end;
@@ -99,6 +113,7 @@ function NowTab() {
         {s.free < 0 && <div className="alert"><b>Не хватает {money(-s.free)}.</b> Перенеси часть платежей на другую выплату{reserve.balance > 0 ? ` или возьми из резерва (там ${money(reserve.balance)})` : ''}.</div>}
       </div>
 
+      <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={() => setCheck(String(onCard))}>Сверить с картой ›</button>
       <div className="row" style={{ gap: 8 }}>
         <button type="button" className="addbtn" style={{ flex: 2 }} onClick={() => setSpend('new')}><Icon name="plus" w={2.4} />Трата</button>
         <button type="button" className="addbtn" style={{ flex: 1 }} onClick={() => setIncome('new')}><Icon name="plus" w={2.4} />Доход</button>
@@ -166,6 +181,15 @@ function NowTab() {
         </>}
       </div>
 
+      {check !== null && (
+        <Sheet open onClose={() => setCheck(null)}>
+          <h3>Сверить с картой</h3>
+          <span className="mini">По органайзеру сейчас на карте должно быть <b>{money(onCard)}</b>{s.received ? '' : ` (выплата «${PAY[p.key].name}» ещё не отмечена пришедшей)`}. Впиши, сколько на самом деле, без резерва и копилок. Разница запишется строкой «Сверка с картой» — в итоги она не попадает, а «можно тратить в день» пересчитается от настоящей суммы.</span>
+          <input className="field amount" inputMode="decimal" value={check} aria-label="Сколько на карте" onChange={(e) => setCheck(e.target.value)} />
+          {check.trim() !== '' && Number.isFinite(Number(check.replace(/\s/g, '').replace(',', '.'))) && <span className="mini">Разница: {money(Number(check.replace(/\s/g, '').replace(',', '.')) - onCard)}</span>}
+          <div className="row"><button className="btn primary" type="button" onClick={reconcile}>Выровнять</button><button className="btn ghost" type="button" onClick={() => setCheck(null)}>Отмена</button></div>
+        </Sheet>
+      )}
       {payout && <PayoutSheet p={p} onClose={() => setPayout(false)} />}
       {income && <IncomeSheet key={income === 'new' ? 'new' : income.id ?? 'preset'} income={income === 'new' || !income.id ? null : income as Income} preset={income !== 'new' && !income.id ? income : undefined} onClose={() => setIncome(null)} />}
       {row && <RowSheet key={row === 'new' ? 'new' : row.id} p={p} row={row === 'new' ? null : row} onClose={() => setRow(null)} />}
@@ -583,7 +607,7 @@ export function Stats({ embedded = false }: { embedded?: boolean }) {
   const inM = (d: string, list = months) => list.includes(d.slice(0, 7));
   const isSaving = (e: Expense) => e.kind === 'saving' || SAVING_CATS.includes(e.category);
   const ex = store.expenses.filter((e) => inM(e.spent_on));
-  const inc = store.incomes.filter((i) => inM(i.got_on) && i.source !== TRANSFER); // переводы с резервом — не доход
+  const inc = store.incomes.filter((i) => inM(i.got_on) && i.source !== TRANSFER && i.source !== ADJUST); // переводы и сверки — не доход
   const group = <T,>(list: T[], key: (x: T) => string, val: (x: T) => number) => {
     const g: Record<string, number> = {};
     for (const x of list) g[key(x)] = (g[key(x)] || 0) + val(x);
@@ -596,7 +620,7 @@ export function Stats({ embedded = false }: { embedded?: boolean }) {
   const svBy = group(ex.filter(isSaving), (e) => e.category, (e) => Number(e.amount));
   const prevMonths = months.map((m) => ymShift(m, -range));
   // Платежи и траты — в одном списке по категориям: «Страхование» и плановым платежом, и разовой тратой — одна строка.
-  const isOut = (e: Expense) => (e.kind === 'payment' || e.kind === 'spend') && !isSaving(e);
+  const isOut = (e: Expense) => (e.kind === 'payment' || e.kind === 'spend') && !isSaving(e) && e.category !== ADJUST;
   const outBy = group(ex.filter(isOut), (e) => e.category, (e) => Number(e.amount));
   const prevOut = Object.fromEntries(group(store.expenses.filter((e) => isOut(e) && inM(e.spent_on, prevMonths)), (e) => e.category, (e) => Number(e.amount)));
   const totalIn = sumOf(incBy), totalOut = sumOf(payBy) + sumOf(spBy), totalSv = sumOf(svBy);

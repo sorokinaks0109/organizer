@@ -46,6 +46,8 @@ export type Settings = {
   trainPays?: import('./train').TrainPay[];
   /** Долги и кредиты с графиком погашения. */
   debts?: import('./debts').Debt[];
+  /** План месяца с адвент-календарём («Новогодний декабрь»). */
+  monthPlan?: import('./monthPlan').MonthPlan;
 };
 
 /** Событие Google Календаря в том виде, в каком его отдаёт функция gcal. */

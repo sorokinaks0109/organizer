@@ -206,3 +206,15 @@ label.btn { cursor: pointer; }
 .lock-keys { display: grid; grid-template-columns: repeat(3, 72px); gap: 14px; }
 .lock-keys button { width: 72px; height: 72px; border-radius: 50%; border: 0; background: var(--surface); font-size: 26px; font-weight: 500; color: var(--ink); }
 .lock-keys button:active { background: var(--field); }
+
+/* Новогодний декабрь */
+.advent { border: 0; width: 100%; text-align: left; border-radius: 16px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+  background: linear-gradient(135deg, #1f5f46, #2c7a5a 60%, #b8322a); color: #fff; }
+.advent-t { font-size: 14px; font-weight: 600; }
+.advent-cal { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; }
+.advent-cal i { font-style: normal; font-size: 10.5px; text-align: center; border-radius: 6px; padding: 2px 0; background: rgba(255,255,255,.14); color: rgba(255,255,255,.85); }
+.advent-cal i.on { background: #ffd66b; color: #5a3d00; font-size: 11px; }
+.advent-cal i.now { outline: 1.5px solid #fff; }
+.tl.xmas { --sc: #2c7a5a; --sd: #1f5f46; --sp: #e3f1ea; }
+.tl.xmas small { color: #2c7a5a; }
+.wd b .star { font-style: normal; font-size: 10px; color: #d9a400; margin-left: 1px; vertical-align: super; }
