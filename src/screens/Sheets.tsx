@@ -109,13 +109,15 @@ export function EventSheet({ e, onClose }: { e: CalEvent; onClose: () => void })
   const d = parseIso(e.day);
   const [plan, setPlan] = useState<{ id: string; calendarId: string; title: string; start: string }[] | null>(null);
   const [state, setState] = useState('');
+  const [newSub, setNewSub] = useState<string | null>(null);
 
   // Отметка — у конкретного занятия; сфера и проект — у всей серии.
   const mark = trainMark(store, e.id, e.title);
   const setMark = (m: TrainMark | null) => setTrainMark(store, e.id, m);
   const setPlace = (area_id: string | null, project_id: string | null) => store.upsert('event_links', { event_id: series, area_id, project_id, mark: series === e.id ? link?.mark ?? null : seriesLink?.mark ?? null });
 
-  const prepareRenumber = async (cancel: boolean) => {
+  // newTotal — начать новый абонемент с этого занятия: №1 из newTotal и дальше по порядку.
+  const prepareRenumber = async (cancel: boolean, newTotal?: number) => {
     setState('Смотрю все занятия абонемента…');
     try {
       const prefix = (e.title.match(/^(.*?)(?=\s*(№|отмен))/i)?.[1] || e.title).trim();
@@ -128,13 +130,13 @@ export function EventSheet({ e, onClose }: { e: CalEvent; onClose: () => void })
       let near: string | undefined;
       for (let j = idx; j >= 0 && !near; j--) if (SUB_NUM.test(list[j].title)) near = list[j].title;
       for (let j = idx + 1; j < list.length && !near; j++) if (SUB_NUM.test(list[j].title)) near = list[j].title;
-      const total = Number((near?.match(SUB_NUM) || [0, 0, 16])[2]);
+      const total = newTotal || Number((near?.match(SUB_NUM) || [0, 0, 16])[2]);
       const before = (i: number) => { for (let j = i - 1; j >= 0; j--) { if (isCancelled(list[j].title)) continue; const mm = list[j].title.match(SUB_NUM); return mm ? (Number(mm[1]) >= Number(mm[2]) ? 0 : Number(mm[1])) : 0; } return 0; };
       const fmt = (k: number) => `${prefix} №${k} из ${total}` + (k === 1 ? ' — начало абонемента' : '') + (k === total ? '. Абонемент закрыт.' : '');
       const upd: { id: string; calendarId: string; title: string; start: string }[] = [];
       let k: number;
       if (cancel) { const mm = list[idx].title.match(SUB_NUM); k = mm ? Number(mm[1]) : before(idx) + 1; upd.push({ ...list[idx], title: `${prefix} отменена` }); }
-      else k = before(idx) + 1;
+      else k = newTotal ? 1 : before(idx) + 1;
       let closed = false;
       for (let i = cancel ? idx + 1 : idx; i < list.length; i++) {
         const x = list[i]; if (i !== idx && isCancelled(x.title)) continue;
@@ -175,7 +177,7 @@ export function EventSheet({ e, onClose }: { e: CalEvent; onClose: () => void })
     } catch (err) { setState(`Остановилась: изменено ${n} из ${plan.length}. ${(err as Error).message}`); }
   };
 
-  useEffect(() => { setPlan(null); setState(''); }, [e.id]);
+  useEffect(() => { setPlan(null); setState(''); setNewSub(null); }, [e.id]);
   const projs = store.projects.filter((p) => !p.done && p.area_id === c.area);
   return (
     <Sheet open onClose={onClose}>
@@ -195,6 +197,15 @@ export function EventSheet({ e, onClose }: { e: CalEvent; onClose: () => void })
           </div>
           {canc && <button className="btn" type="button" style={{ alignSelf: 'flex-start' }} onClick={() => prepareRenumber(false)}>Вернуть занятие: всё-таки было</button>}
           {!canc && !moveTo && <button className="btn ghost" type="button" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={() => setMoveTo({ date: iso(addDays(parseIso(e.day), 1)), time: '19:00' })}>Ходила в другой день (отработка)</button>}
+          {!canc && newSub == null && <button className="btn ghost" type="button" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={() => setNewSub(m?.[2] || '16')}>Новый абонемент с этого занятия</button>}
+          {newSub != null && (
+            <div className="plan">
+              <b>Новый абонемент начинается с этого занятия</b>
+              <label className="lbl" style={{ flex: 'none' }}>Сколько занятий в абонементе<input className="field" inputMode="numeric" value={newSub} onChange={(x) => setNewSub(x.target.value.replace(/\D/g, ''))} /></label>
+              <span className="mini">Это занятие станет №1, следующие — №2, №3… по порядку (отменённые пропускаются). Сначала покажу список, что переименую в календаре.</span>
+              <div className="row"><button className="btn primary" type="button" disabled={!Number(newSub)} onClick={() => { const n = Number(newSub); setNewSub(null); prepareRenumber(false, n); }}>Показать нумерацию</button><button className="btn ghost" type="button" onClick={() => setNewSub(null)}>Отмена</button></div>
+            </div>
+          )}
           {moveTo && (
             <div className="plan">
               <b>Когда ходила вместо этого занятия</b>
