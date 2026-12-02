@@ -5,7 +5,8 @@ import { useApp } from '../lib/context';
 import { addDays, cap1, iso, MON, MON_N, MON_SHORT, money, parseIso, plural, todayIso, WD, ymShift, ymTitle } from '../lib/dates';
 import { bounds, nextPeriod, PAY, periodOf, prevPeriod, reserveState, rowCost, samePeriod, SAVING_CATS, TRANSFER, type PayKey, type Period } from '../lib/money';
 import { vacationPayments } from '../lib/payroll';
-import { addIncome, confirmPayout, deleteExpense, deleteIncome, addBulkRows, deleteRow, monthOrNew, undoTransfer, moveRow, payoutFor, payRow, reserveIn, reserveOut, resetExpected, saveRow, saveRowForward, setExpected, summaryFor, unconfirmPayout, unpayRow } from '../lib/moneyActions';
+import { syncPreview } from '../lib/planSync';
+import { addIncome, confirmPayout, deleteExpense, deleteIncome, addBulkRows, deleteRow, monthOrNew, undoTransfer, moveRow, payoutFor, payRow, reserveIn, reserveOut, resetExpected, saveRow, saveRowForward, setExpected, syncForward, summaryFor, unconfirmPayout, unpayRow } from '../lib/moneyActions';
 import { payYmOf, setDebtAmount } from '../lib/debts';
 import { parseBulk } from '../lib/bulk';
 import { DEFAULT_PLAN_CATS, DEFAULT_SPEND_CATS, INCOME_SOURCES, type Expense, type Income, type PlanRow } from '../lib/types';
@@ -198,6 +199,41 @@ function NowTab() {
   );
 }
 
+/** Подтянуть следующие месяцы к текущему: разбивки, новые суммы и названия, перенос между авансом и зарплатой. */
+function SyncSheet({ onClose }: { onClose: () => void }) {
+  const store = useStore();
+  const toast = useToast();
+  const ym = periodOf(todayIso()).ym;
+  const later = store.money_months.filter((m) => m.ym > ym);
+  const list = syncPreview(monthOrNew(store, ym), later);
+  const [skip, setSkip] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const flip = (id: string) => { const n = new Set(skip); if (n.has(id)) n.delete(id); else n.add(id); setSkip(n); };
+  const KIND = { added: 'добавлю', removed: 'уберу', changed: 'поменяю' } as const;
+  const apply = async () => {
+    setBusy(true);
+    await syncForward(store, ym, skip);
+    toast('Следующие месяцы обновлены'); onClose();
+  };
+  return (
+    <Sheet open onClose={onClose}>
+      <h3>Как в текущем месяце — дальше</h3>
+      <span className="mini">Постоянные платежи в следующих месяцах станут такими же, как в текущем ({ymTitle(ym).toLowerCase()}): названия, суммы, «с аванса / с зарплаты». Разовые (страховка списком), долги и уже оплаченное не трогаю. Сними галочку с того, что было только в этом месяце (например, СГК больше обычного).</span>
+      {!list.length && <span className="msg">Всё уже совпадает, менять нечего.</span>}
+      {list.map((c) => (
+        <label key={c.kind + c.id + c.text} className="toggle-row">
+          <input type="checkbox" className="check" checked={!skip.has(c.id)} onChange={() => flip(c.id)} />
+          <span>{KIND[c.kind]}: <b>{c.text}</b><br /><small className="mini">{c.months} {plural(c.months, 'месяц', 'месяца', 'месяцев')}</small></span>
+        </label>
+      ))}
+      <div className="row">
+        {list.length > 0 && <button className="btn primary" type="button" disabled={busy} onClick={apply}>{busy ? 'Обновляю…' : 'Обновить следующие месяцы'}</button>}
+        <button className="btn ghost" type="button" onClick={onClose}>{list.length ? 'Отмена' : 'Закрыть'}</button>
+      </div>
+    </Sheet>
+  );
+}
+
 /** Лента выплат вперёд: сколько придёт, какие платежи с неё, сколько останется. */
 function PlanTab() {
   const store = useStore();
@@ -206,6 +242,7 @@ function PlanTab() {
   const [back, setBack] = useState(0);
   const [ahead, setAhead] = useState(0);
   const [bulk, setBulk] = useState(false);
+  const [sync, setSync] = useState(false);
   const [sheet, setSheet] = useState<{ p: Period; what: 'payout' | 'new' | PlanRow } | null>(null);
   const [income, setIncome] = useState<Partial<Income> | null>(null);
   const reserve = reserveState(store.money_months, store.incomes);
@@ -227,10 +264,14 @@ function PlanTab() {
         <small>остаток, график погашения, платежи в план ›</small>
       </button>
       <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={() => setBack(back + 1)}>‹ {back ? 'Ещё раньше' : 'Показать текущую и прошлые выплаты'}</button>
-      <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setBulk(true)}>＋ Платежи списком</button>
+      <div className="row">
+        <button type="button" className="btn" onClick={() => setBulk(true)}>＋ Платежи списком</button>
+        <button type="button" className="btn" onClick={() => setSync(true)}>Как в текущем месяце — дальше</button>
+      </div>
       {periods.map((q) => <PlanCard key={q.ym + q.key} q={q} onSheet={(what) => setSheet({ p: q, what })} onVacation={setIncome} />)}
       <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={() => setAhead(ahead + 6)}>Показать дальше ›</button>
       {bulk && <BulkSheet onClose={() => setBulk(false)} />}
+      {sync && <SyncSheet onClose={() => setSync(false)} />}
       {sheet?.what === 'payout' && <PayoutSheet p={sheet.p} onClose={() => setSheet(null)} />}
       {sheet && sheet.what !== 'payout' && <RowSheet key={sheet.what === 'new' ? 'new' : sheet.what.id} p={sheet.p} row={sheet.what === 'new' ? null : sheet.what} onClose={() => setSheet(null)} />}
       {income && <IncomeSheet key="preset" income={null} preset={income} onClose={() => setIncome(null)} />}
@@ -452,7 +493,7 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
     if (next.paid) next.paid_sum = num(paidSum) || next.sum;
     // Платёж по долгу: сумма меняется только в этом месяце, и график долга её учитывает.
     if (row?.debt) { await saveRow(store, p, next); if (next.sum !== row.sum) await setDebtAmount(store, row.debt, payYmOf(p.ym, p.key), next.sum); }
-    else if (forward && !once) await saveRowForward(store, p, next); else await saveRow(store, p, next);
+    else if (forward && !once) await saveRowForward(store, p, next, !row); else await saveRow(store, p, next);
     onClose();
   };
   return (
@@ -467,11 +508,11 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
       <label className="lbl" style={{ flex: 'none' }}>Примечание<input className="field" value={memo} placeholder="Например: закрыть взнос 25.12" onChange={(e) => setMemo(e.target.value)} /></label>
       <label className="toggle-row"><input type="checkbox" className="check" checked={once} onChange={(e) => setOnce(e.target.checked)} /><span>Разовый<br /><small className="mini">в следующий месяц не переносится</small></span></label>
       {row?.debt && <span className="mini">Платёж по долгу: сумма поменяется только в этом месяце, график долга пересчитается.</span>}
-      {!once && !row?.debt && <label className="toggle-row"><input type="checkbox" className="check" checked={forward} onChange={(e) => setForward(e.target.checked)} /><span>И в следующих месяцах<br /><small className="mini">{note || 'постоянный платёж: новая сумма и название — дальше тоже'}</small></span></label>}
+      {!once && !row?.debt && <label className="toggle-row"><input type="checkbox" className="check" checked={forward} onChange={(e) => setForward(e.target.checked)} /><span>И в следующих месяцах<br /><small className="mini">{note || 'постоянный платёж: новая сумма, название и «с аванса / с зарплаты» — дальше тоже'}</small></span></label>}
       <div className="row">
         <button className="btn primary" type="button" disabled={!ok || busy} onClick={save}>{busy ? 'Сохраняю…' : 'Сохранить'}</button>
         <span style={{ flex: 1 }} />
-        {row && <button className="btn" type="button" onClick={async () => { await moveRow(store, p, row); onClose(); }}>{p.key === 'avans' ? 'Платить с зарплаты' : 'Платить с аванса'}</button>}
+        {row && <button className="btn" type="button" onClick={async () => { await moveRow(store, p, row, forward && !once && !row.debt); onClose(); }}>{p.key === 'avans' ? 'Платить с зарплаты' : 'Платить с аванса'}</button>}
         {row && !row.paid && !once && <button className="btn" type="button" onClick={async () => { await deleteRow(store, p, row, false); onClose(); }}>Не платить в этот раз</button>}
         {row && <button className="btn ghost danger" type="button" onClick={async () => { await deleteRow(store, p, row, forward && !once); onClose(); }}>{forward && !once ? 'Удалить совсем' : 'Удалить'}</button>}
       </div>

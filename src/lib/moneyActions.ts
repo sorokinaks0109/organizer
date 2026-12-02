@@ -6,6 +6,7 @@ import { bounds, incomeRef, monthFrom, PAY, planRef, summarize, TRANSFER, type P
 import { avansForecast, DEFAULT_PAYROLL, payDay, payrollReady, vacationPayments, zpForecast, type Forecast } from './payroll';
 import type { Expense, Income, MoneyMonth, PlanRow, Wish } from './types';
 import { debtPaid, principalOf } from './debts';
+import { syncMonth } from './planSync';
 
 type Store = ReturnType<typeof useStore>;
 
@@ -59,9 +60,26 @@ export async function deleteRow(store: Store, p: Period, row: PlanRow, forward =
 
 /** Постоянный платёж поменялся: та же правка во всех следующих месяцах, где он уже есть
  *  (месяцы, которых ещё нет, создадутся из последнего — уже с новой суммой). */
-export async function saveRowForward(store: Store, p: Period, row: PlanRow) {
+export async function saveRowForward(store: Store, p: Period, row: PlanRow, isNew = false) {
   await saveRow(store, p, row);
   await eachLater(store, p.ym, row.id, (list) => list.map((r) => (r.id === row.id ? { ...r, name: row.name, sum: row.sum, cat: row.cat, once: row.once } : r)));
+  // Новый постоянный платёж — и в уже записанные следующие месяцы (те, которых ещё нет, возьмут его сами).
+  if (isNew) {
+    const later = store.snapshot().money_months.filter((m) => m.ym > p.ym);
+    for (const m of later) await saveMonth(store, m.ym, (x) => {
+      if ((['avans', 'zp'] as PayKey[]).some((k) => (x.plan[k] || []).some((r) => r.id === row.id))) return;
+      x.plan[p.key] = [...(x.plan[p.key] || []), { id: row.id, name: row.name, sum: row.sum, cat: row.cat, paid: false, ...(row.note ? { note: row.note } : {}) }];
+    });
+  }
+}
+
+/** Подтянуть все записанные следующие месяцы к месяцу ym (см. planSync). skip — строки, которые не менять. */
+export async function syncForward(store: Store, ym: string, skip: Set<string>) {
+  const tpl = monthOrNew(store.snapshot(), ym);
+  for (const m of store.snapshot().money_months.filter((x) => x.ym > ym)) {
+    const { month } = syncMonth(tpl, m, skip);
+    await store.upsert('money_months', { ym: m.ym, income: m.income, got: m.got, plan: month.plan }, ['ym']);
+  }
 }
 
 async function eachLater(store: Store, ym: string, rowId: string, fn: (list: PlanRow[]) => PlanRow[]) {
@@ -108,8 +126,13 @@ export async function addBulkRows(store: Store, key: PayKey, cat: string, rows: 
 }
 
 /** Перенести платёж с аванса на зарплату того же месяца или обратно. */
-export async function moveRow(store: Store, p: Period, row: PlanRow) {
+export async function moveRow(store: Store, p: Period, row: PlanRow, forward = false) {
   const to = p.key === 'avans' ? 'zp' : 'avans';
+  // Постоянный платёж — и в следующих записанных месяцах (оплаченные там не трогаем).
+  if (forward) for (const m of store.snapshot().money_months.filter((x) => x.ym > p.ym)) {
+    const r = (m.plan[p.key] || []).find((x) => x.id === row.id && !x.paid);
+    if (r) await saveMonth(store, m.ym, (x) => { x.plan[p.key] = (x.plan[p.key] || []).filter((y) => y.id !== row.id); x.plan[to] = [...(x.plan[to] || []), r]; });
+  }
   await saveMonth(store, p.ym, (m) => {
     m.plan[p.key] = (m.plan[p.key] || []).filter((r) => r.id !== row.id);
     m.plan[to] = [...(m.plan[to] || []), row];
