@@ -89,9 +89,10 @@ export function Settings() {
         <div className="chips">
           <button type="button" className="chip" aria-pressed={(store.settings.voice ?? 'keyboard') === 'keyboard'} onClick={() => store.saveSettings({ voice: 'keyboard' })}>Микрофон клавиатуры</button>
           <button type="button" className="chip" aria-pressed={store.settings.voice === 'yandex'} onClick={() => store.saveSettings({ voice: 'yandex' })}>Yandex SpeechKit</button>
+          <button type="button" className="chip" aria-pressed={store.settings.voice === 'groq'} onClick={() => store.saveSettings({ voice: 'groq' })}>Groq (бесплатно)</button>
           <button type="button" className="chip" aria-pressed={store.settings.voice === 'browser'} onClick={() => store.saveSettings({ voice: 'browser' })}>Браузер</button>
         </div>
-        <span className="mini">Микрофон клавиатуры распознаёт лучше всего: открывается поле, нажимаешь 🎙 на клавиатуре и говоришь. Другие два варианта — своя кнопка записи в приложении.</span>
+        <span className="mini">Микрофон клавиатуры распознаёт лучше всего: открывается поле, нажимаешь 🎙 на клавиатуре и говоришь. Остальные — своя кнопка записи в приложении. Groq — бесплатно, вся запись до 3 минут целиком, хорошо ставит знаки препинания; если не ответит, запись распознает Яндекс.</span>
         <label className="toggle-row">
           <input type="checkbox" className="check" checked={!!store.settings.autoSave} onChange={(e) => store.saveSettings({ autoSave: e.target.checked })} />
           <span>Сохранять сразу, без проверки<br /><small className="mini">Если выключено — сначала покажу, что разобрала, и можно поправить.</small></span>

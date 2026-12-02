@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from './supabase';
 
-export type VoiceEngine = 'yandex' | 'browser';
+export type VoiceEngine = 'yandex' | 'groq' | 'browser';
 
 type Rec = {
   lang: string; continuous: boolean; interimResults: boolean; maxAlternatives: number;
@@ -77,9 +77,9 @@ export function segment<T extends { len: number; rms: number }>(pieces: T[], max
 
 const join = (ps: Piece[]) => { const out = new Int16Array(ps.reduce((n, p) => n + p.len, 0)); let o = 0; for (const p of ps) { out.set(p.pcm, o); o += p.len; } return out; };
 
-async function recognize(pcm: Int16Array): Promise<string> {
+async function recognize(pcm: Int16Array, engine: 'yandex' | 'groq' = 'yandex'): Promise<string> {
   const { data } = await supabase!.auth.getSession();
-  const url = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/speech?rate=${RATE}`;
+  const url = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/speech?rate=${RATE}${engine === 'groq' ? '&engine=groq' : ''}`;
   const res = await fetch(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${data.session?.access_token ?? ''}`, apikey: import.meta.env.VITE_SUPABASE_ANON_KEY, 'Content-Type': 'application/octet-stream' },
@@ -97,7 +97,8 @@ export function useDictation(onText: (finalText: string) => void, engine: VoiceE
   const [error, setError] = useState<string | null>(null);
   const cb = useRef(onText); cb.current = onText;
   const stopRef = useRef<() => Promise<void>>(async () => {});
-  const useYandex = engine === 'yandex' && canRecord && !!supabase;
+  const useYandex = engine !== 'browser' && canRecord && !!supabase;
+  const groqRef = useRef(engine === 'groq'); groqRef.current = engine === 'groq';
 
   // ——— Yandex SpeechKit: записываем всю фразу и отправляем целиком после «стоп» ———
   // Целиком — потому что по кускам SpeechKit теряет начало фразы и путает слова на стыках.
@@ -127,10 +128,16 @@ export function useDictation(onText: (finalText: string) => void, engine: VoiceE
       stream.getTracks().forEach((t) => t.stop());
       ctx.close().catch(() => {});
       setInterim('');
-      const parts = segment(trimSilence(pieces));
+      const trimmed = trimSilence(pieces);
+      const parts = segment(trimmed);
       if (!parts.length) return;
       setBusy(true);
       try {
+        // Groq (Whisper) берёт всю запись целиком; не ответил — распознаёт Яндекс.
+        if (groqRef.current) {
+          try { const t = await recognize(join(trimmed), 'groq'); if (t) { cb.current(t); return; } }
+          catch (e) { console.warn('Groq не распознал, пробую Яндекс', e); }
+        }
         // Длинная запись режется по самым тихим местам и распознаётся параллельно, порядок сохраняется.
         const texts = await Promise.all(parts.map((ps) => recognize(join(ps))));
         const t = texts.filter(Boolean).join(' ').trim();

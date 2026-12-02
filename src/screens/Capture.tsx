@@ -53,7 +53,7 @@ export function Capture({ open, onClose, preferArea }: { open: boolean; onClose:
   // Текст держим и в ref: после остановки записи разбор должен получить всё распознанное, не дожидаясь перерисовки.
   const textRef = useRef(text);
   const setBoth = (t: string) => { textRef.current = t; setText(t); };
-  const dict = useDictation((t) => setBoth((textRef.current ? textRef.current.replace(/\s*$/, ' ') : '') + t), store.settings.voice === 'browser' ? 'browser' : 'yandex');
+  const dict = useDictation((t) => setBoth((textRef.current ? textRef.current.replace(/\s*$/, ' ') : '') + t), store.settings.voice === 'browser' ? 'browser' : store.settings.voice === 'groq' ? 'groq' : 'yandex');
   // По умолчанию диктуем микрофоном клавиатуры: на телефоне он распознаёт русский лучше всего.
   const keyboard = (store.settings.voice ?? 'keyboard') === 'keyboard';
 

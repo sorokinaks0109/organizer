@@ -33,7 +33,7 @@ export type Settings = {
   planCats?: string[];
   autoSave?: boolean;
   /** Чем диктовать: микрофоном клавиатуры (по умолчанию, точнее всего), Yandex SpeechKit или распознаванием браузера. */
-  voice?: 'keyboard' | 'yandex' | 'browser';
+  voice?: 'keyboard' | 'yandex' | 'groq' | 'browser';
   /** Сферы по умолчанию уже созданы при первом входе. */
   seeded?: boolean;
   /** Оклад, надбавки, график, отпуска — для прогноза аванса, зарплаты и отпускных. */
