@@ -30,7 +30,7 @@ async function groq(audio: Uint8Array, rate: number): Promise<string> {
   const key = Deno.env.get('GROQ_API_KEY');
   if (!key) throw new HttpError(500, 'Не задан GROQ_API_KEY');
   const form = new FormData();
-  form.append('file', new Blob([wav(audio, rate)], { type: 'audio/wav' }), 'voice.wav');
+  form.append('file', new Blob([wav(audio, rate).buffer as ArrayBuffer], { type: 'audio/wav' }), 'voice.wav');
   form.append('model', Deno.env.get('GROQ_STT_MODEL') || 'whisper-large-v3');
   form.append('language', 'ru');
   form.append('temperature', '0');
