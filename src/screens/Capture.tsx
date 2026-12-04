@@ -2,11 +2,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../lib/store';
 import { useApp } from '../lib/context';
+import { findClashes, type Slot } from '../lib/clash';
 import { useDictation } from '../lib/voice';
 import { imageForAi, lastGroqError, lastProvider, parsedLabel, parseVoice, saveParsed } from '../lib/actions';
 const PROVIDER: Record<string, string> = { groq: 'Groq, бесплатно', yandex: 'YandexGPT', claude: 'Claude' };
 import { fmtDate, money, parseIso, MON } from '../lib/dates';
-import { DEFAULT_HEALTH, DEFAULT_SPEND_CATS, INCOME_SOURCES, PROJECT_STATUS, type Parsed, type ProjectStatus } from '../lib/types';
+import { DEFAULT_HEALTH, DEFAULT_SPEND_CATS, INCOME_SOURCES, PROJECT_STATUS, type Item, type Parsed, type ProjectStatus } from '../lib/types';
+import type { CalEvent } from '../lib/gcal';
 import { Icon, Sheet, useToast } from '../components/ui';
 
 const TYPE_NAME: Record<Parsed['type'], string> = { task: 'Дело', event: 'Событие в календарь', note: 'Заметка', expense: 'Трата', income: 'Доход', wish: 'Желание', paid: 'Платёж оплачен', health: 'Здоровье', event_update: 'Изменить событие', event_delete: 'Удалить событие', task_update: 'Изменить дело', project: 'Новый проект', project_update: 'Статус проекта' };
@@ -75,7 +77,8 @@ export function Capture({ open, onClose, preferArea }: { open: boolean; onClose:
     try {
       const res = await parseVoice(t, store, preferArea, events || [], img);
       if (!res.length) { setErr('Не поняла, что записать. Скажи иначе или допиши руками.'); return; }
-      if (store.settings.autoSave) { toast(await saveParsed(res, store)); close(); refreshAfter(res); return; }
+      if (store.settings.autoSave && !hardClash(res, events || [], store.items)) { toast(await saveParsed(res, store)); close(); refreshAfter(res); return; }
+      if (store.settings.autoSave) toast('Накладка по времени — проверь перед сохранением');
       setItems(res);
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
@@ -158,6 +161,42 @@ export function Capture({ open, onClose, preferArea }: { open: boolean; onClose:
   );
 }
 
+/** Что уже стоит в это время: чтобы новое событие или дело не наложилось на другое. */
+function slotFor(p: Parsed, events: CalEvent[], items: Item[]): Slot | null {
+  if (p.type === 'event') return { date: p.date, start: p.start, end: p.end, end_date: p.end_date };
+  if (p.type === 'task' && p.date && p.time) return { date: p.date, start: p.time };
+  if (p.type === 'event_update' && (p.date || p.start)) {
+    const was = events.find((e) => e.id === p.event_id);
+    const date = p.date || was?.day;
+    return date ? { date, start: p.start || (was?.allDay ? null : was?.time) || null, end: p.end || (p.start ? null : was?.endTime || null), skipId: p.event_id } : null;
+  }
+  if (p.type === 'task_update' && (p.date || p.time)) {
+    const was = items.find((t) => t.id === p.item_id);
+    const date = p.date || was?.due_date, time = p.time || was?.due_time;
+    return date && time ? { date, start: time, skipId: p.item_id } : null;
+  }
+  return null;
+}
+/** Есть ли накладка по времени (для «сохранять сразу»: тогда всё-таки показываем карточки). */
+const hardClash = (list: Parsed[], events: CalEvent[], items: Item[]) => list.some((p) => { const s = slotFor(p, events, items); return !!s && !!s.start && findClashes(s, events, items).some((c) => c.exact); });
+
+function ClashNote({ p }: { p: Parsed }) {
+  const { events } = useApp();
+  const { items } = useStore();
+  const slot = events ? slotFor(p, events, items) : null;
+  if (!slot || !events) return null;
+  const list = findClashes(slot, events, items);
+  if (!list.length) return null;
+  const exact = list.some((c) => c.exact);
+  return (
+    <div className={'clash' + (exact ? ' hard' : '')} role="note">
+      <b>{exact ? '⚠ В это время уже есть:' : 'В этот день уже есть:'}</b>
+      {list.slice(0, 5).map((c, i) => <span key={i}>{c.when} — {c.title}</span>)}
+      {list.length > 5 && <span>и ещё {list.length - 5}</span>}
+    </div>
+  );
+}
+
 function PreviewCard({ p, newProjects, onChange, onRemove }: { p: Parsed; newProjects: string[]; onChange: (x: Partial<Parsed>) => void; onRemove: () => void }) {
   const { areas, projects, people, settings, wishes } = useStore();
   const title = parsedLabel(p);
@@ -204,6 +243,7 @@ function PreviewCard({ p, newProjects, onChange, onRemove }: { p: Parsed; newPro
               {p.type === 'task_update' && p.done && <span className="mini">· отмечу сделанным</span>}
             </div>
             {p.type === 'event_update' && <div className="pv-row"><RemindSel value={p.remind ?? null} allDay={false} onChange={(v) => onChange({ remind: v } as Partial<Parsed>)} /></div>}
+            <ClashNote p={p} />
             <span className="mini">Пустые поля не меняются.</span>
           </>
         )}
@@ -278,6 +318,7 @@ function PreviewCard({ p, newProjects, onChange, onRemove }: { p: Parsed; newPro
       )}
       {p.type === 'event' && <div className="pv-row"><RemindSel value={p.remind} allDay={!p.start} onChange={(v) => onChange({ remind: v })} /></div>}
       {peopleChips}
+      <ClashNote p={p} />
       {p.type === 'expense' && (
         <div className="pv-row">
           <input type="number" inputMode="numeric" aria-label="Сумма" value={p.amount} style={{ width: 110 }} onChange={(e) => onChange({ amount: Number(e.target.value) || 0 })} />

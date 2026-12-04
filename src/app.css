@@ -234,3 +234,9 @@ label.btn { cursor: pointer; }
 .md .mb.bd { font-weight: 600; }
 .md .more { font-size: 9.5px; color: var(--muted); text-align: center; }
 .md .star { font-style: normal; font-size: 9px; color: #e0a100; margin-left: 1px; vertical-align: top; }
+
+/* Предупреждение о накладке в карточке разбора. */
+.clash { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.35; padding: 8px 10px; border-radius: 10px; background: var(--surface); color: var(--muted); }
+.clash b { font-weight: 600; color: var(--ink); }
+.clash.hard { background: var(--p-orange); color: var(--d-orange); }
+.clash.hard b { color: var(--d-orange); }
