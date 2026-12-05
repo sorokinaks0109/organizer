@@ -129,3 +129,12 @@ export async function debtPaid(store: Store, debtId: string, principal: number, 
   if (closed && !d.closed) await dropFromPlan(store, next);
   return next;
 }
+
+/** График из банка целиком: суммы по месяцам, остаток = сумма всех платежей (проценты уже внутри), ставка не нужна. */
+export async function applyBankSchedule(store: Store, d: Debt, rows: { ym: string; sum: number }[], payment: number) {
+  if (!rows.length) return;
+  const amounts: Record<string, number> = {};
+  for (const r of rows) if (r.sum !== payment) amounts[r.ym] = r.sum;
+  const balance = r2(rows.reduce((a, r) => a + r.sum, 0));
+  await saveDebt(store, { ...d, balance, balanceAt: todayIso(), payment, rate: null, firstYm: rows[0].ym, amounts, inPlan: d.inPlan ?? true, closed: false });
+}

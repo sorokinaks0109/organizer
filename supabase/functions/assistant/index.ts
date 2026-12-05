@@ -5,6 +5,7 @@ import Anthropic from 'npm:@anthropic-ai/sdk@1';
 import { handle, json, requireUser, HttpError } from '../_shared/common.ts';
 
 type Ctx = {
+  mode?: 'ocr';
   text: string;
   today: string;
   weekday: string;
@@ -216,6 +217,11 @@ Deno.serve(handle(async (req) => {
   await requireUser(req);
   const ctx = (await req.json()) as Ctx;
   const image = ctx?.image?.data ? ctx.image : null;
+  // Только текст с картинки (например, график платежей банка) — разбирает уже приложение.
+  if (ctx?.mode === 'ocr') {
+    if (!image) throw new HttpError(400, 'Нет картинки');
+    return json({ text: (await yandexOcr(image)).trim() });
+  }
   if (!ctx?.text?.trim() && !image) throw new HttpError(400, 'Пустой текст');
   let provider = (Deno.env.get('AI_PROVIDER') || (Deno.env.get('GROQ_API_KEY') ? 'groq' : Deno.env.get('YANDEX_API_KEY') ? 'yandex' : 'claude')).toLowerCase();
   const system = systemPrompt(ctx);

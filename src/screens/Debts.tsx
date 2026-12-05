@@ -4,7 +4,10 @@ import { useStore } from '../lib/store';
 import { useApp } from '../lib/context';
 import { money, todayIso, ymShift, ymTitle } from '../lib/dates';
 import { PAY, type PayKey } from '../lib/money';
-import { deleteDebt, saveDebt, schedule, scheduleStart, setDebtAmount, type Debt } from '../lib/debts';
+import { applyBankSchedule, deleteDebt, saveDebt, schedule, scheduleStart, setDebtAmount, type Debt } from '../lib/debts';
+import { parseBankSchedule, usualPayment } from '../lib/bankSchedule';
+import { imageForAi } from '../lib/actions';
+import { callFn } from '../lib/supabase';
 import { Hero, Sheet, useToast } from '../components/ui';
 
 const monthYear = (ym: string) => ymTitle(ym).toLowerCase();
@@ -17,6 +20,7 @@ export function Debts() {
   const [edit, setEdit] = useState<Debt | 'new' | null>(null);
   const [show, setShow] = useState<string | null>(null);
   const [amt, setAmt] = useState<{ d: Debt; ym: string; sum: string } | null>(null);
+  const [bank, setBank] = useState<Debt | null>(null);
   const total = open.reduce((a, d) => a + d.balance, 0), monthly = open.reduce((a, d) => a + d.payment, 0);
   return (
     <>
@@ -35,6 +39,7 @@ export function Debts() {
             <div className="kv"><span>Платить с</span><span>{PAY[d.key].name.toLowerCase()}</span></div>
             <div className="kv"><span>Первый платёж</span><span>{monthYear(start)}</span></div>
             <div className="kv"><span>Последний платёж</span><span>{stuck ? 'платёж не покрывает проценты' : last ? `${monthYear(last.ym)} · всего ${plan.length}` : '—'}</span></div>
+            <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setBank(d)}>📷 Обновить по графику банка</button>
             <span className="mini">{d.inPlan ? 'Вписан в предстоящие платежи: оплатишь в «Деньгах» — остаток уменьшится сам.' : 'Не вписан в платежи.'} Остаток на {d.balanceAt.split('-').reverse().join('.')}.</span>
             {plan.length > 0 && <button type="button" className="paidtoggle" aria-expanded={show === d.id} onClick={() => setShow(show === d.id ? null : d.id)}><span>График платежей</span><b>{show === d.id ? '▴' : '▾'}</b></button>}
             {show === d.id && (
@@ -65,8 +70,56 @@ export function Debts() {
           </div>
         </Sheet>
       )}
+      {bank && <BankSheet debt={bank} onClose={() => setBank(null)} />}
       {edit && <DebtSheet key={edit === 'new' ? 'new' : edit.id} debt={edit === 'new' ? null : edit} onClose={() => setEdit(null)} />}
     </>
+  );
+}
+
+/** Скрин или список графика из банка → суммы по месяцам, остаток и строки в плане одной кнопкой. */
+function BankSheet({ debt, onClose }: { debt: Debt; onClose: () => void }) {
+  const store = useStore();
+  const toast = useToast();
+  const [text, setText] = useState('');
+  const [state, setState] = useState('');
+  const [busy, setBusy] = useState(false);
+  const rows = parseBankSchedule(text, todayIso());
+  const payment = usualPayment(rows);
+  const total = rows.reduce((a, r) => a + r.sum, 0);
+  const photo = async (f?: File) => {
+    if (!f) return;
+    setState('Читаю график с картинки…');
+    try {
+      const img = await imageForAi(f);
+      const res = await callFn<{ text: string }>('assistant', { mode: 'ocr', text: '', image: { data: img.data, mime: img.mime } });
+      setText(res.text || ''); setState(res.text ? '' : 'На картинке не нашлось текста.');
+    } catch (e) { setState((e as Error).message); }
+  };
+  const apply = async () => {
+    setBusy(true);
+    await applyBankSchedule(store, debt, rows, payment);
+    toast(`${debt.name}: график обновлён, ${rows.length} ${rows.length === 1 ? 'платёж' : rows.length < 5 ? 'платежа' : 'платежей'}`); onClose();
+  };
+  return (
+    <Sheet open onClose={onClose}>
+      <h3>{debt.name}: график из банка</h3>
+      <span className="mini">Скрин страницы «Ваши платежи» из приложения банка — или вставь список строками «16.12.2026 9560,77». Проверь месяцы и суммы ниже; текст можно поправить.</span>
+      <label className="btn" style={{ alignSelf: 'flex-start' }}>📷 Скрин графика<input type="file" accept="image/*" hidden onChange={(e) => photo(e.target.files?.[0])} /></label>
+      {state && <span className="msg">{state}</span>}
+      <textarea className="field" rows={5} value={text} placeholder={'16.12.2026 9560,77\n16.01.2027 12552'} onChange={(e) => setText(e.target.value)} />
+      {rows.length > 0 && (
+        <div className="cats">
+          {rows.map((r) => <div key={r.ym} className="kv mini"><span>{ymTitle(r.ym)}</span><span>{money(r.sum)}</span></div>)}
+          <div className="kv"><span>Всего осталось</span><b>{money(total)}</b></div>
+          <span className="mini">Станет: остаток {money(total)} (проценты уже внутри платежей, ставка уберётся), обычный платёж {money(payment)}, первый — {monthYear(rows[0].ym)}, последний — {monthYear(rows[rows.length - 1].ym)}. Строки в плане платежей поменяются по этим суммам (оплаченные не трогаю).</span>
+        </div>
+      )}
+      {text.trim() && !rows.length && <span className="msg">Не нашла пар «дата + сумма». Поправь текст или вставь списком.</span>}
+      <div className="row">
+        <button className="btn primary" type="button" disabled={!rows.length || busy} onClick={apply}>{busy ? 'Обновляю…' : 'Обновить кредит и платежи'}</button>
+        <button className="btn ghost" type="button" onClick={onClose}>Отмена</button>
+      </div>
+    </Sheet>
   );
 }
 
