@@ -4,7 +4,7 @@ import { useStore } from '../lib/store';
 import { useApp } from '../lib/context';
 import { supabase, callFn } from '../lib/supabase';
 import { createCalendarEvent } from '../lib/actions';
-import { classify, isCancelled, seriesId, SUB_NUM, type CalEvent } from '../lib/gcal';
+import { classify, isCancelled, isExcusedSkip, seriesId, SUB_NUM, type CalEvent } from '../lib/gcal';
 import { setTrainMark, trainMark, type TrainMark } from '../lib/train';
 import { addDays, cap1, iso, MON, parseIso, plural, todayIso, WD_FULL } from '../lib/dates';
 import type { FileRef, Item } from '../lib/types';
@@ -117,10 +117,13 @@ export function EventSheet({ e, onClose }: { e: CalEvent; onClose: () => void })
   const setPlace = (area_id: string | null, project_id: string | null) => store.upsert('event_links', { event_id: series, area_id, project_id, mark: series === e.id ? link?.mark ?? null : seriesLink?.mark ?? null });
 
   // newTotal — начать новый абонемент с этого занятия: №1 из newTotal и дальше по порядку.
-  const prepareRenumber = async (cancel: boolean, newTotal?: number) => {
+  // excused — пропуск по уважительной: занятие не в счёт, номера сдвигаются, как при отмене.
+  const [why, setWhy] = useState<'cancel' | 'excused' | null>(null);
+  const prepareRenumber = async (cancel: boolean, newTotal?: number, excused = false) => {
+    setWhy(cancel ? (excused ? 'excused' : 'cancel') : null);
     setState('Смотрю все занятия абонемента…');
     try {
-      const prefix = (e.title.match(/^(.*?)(?=\s*(№|отмен))/i)?.[1] || e.title).trim();
+      const prefix = (e.title.match(/^(.*?)(?=\s*(№|отмен|—\s*пропуск))/i)?.[1] || e.title).trim();
       const t0 = new Date(todayIso() + 'T00:00:00');
       const res = await callFn<{ events: { id: string; calendarId: string; title: string; start: string }[] }>('gcal', { action: 'list', from: addDays(t0, -90).toISOString(), to: addDays(t0, 200).toISOString(), q: prefix });
       const list = res.events.filter((x) => x.title.startsWith(prefix) && x.calendarId === e.calendarId).sort((a, b) => a.start.localeCompare(b.start));
@@ -135,7 +138,7 @@ export function EventSheet({ e, onClose }: { e: CalEvent; onClose: () => void })
       const fmt = (k: number) => `${prefix} №${k} из ${total}` + (k === 1 ? ' — начало абонемента' : '') + (k === total ? '. Абонемент закрыт.' : '');
       const upd: { id: string; calendarId: string; title: string; start: string }[] = [];
       let k: number;
-      if (cancel) { const mm = list[idx].title.match(SUB_NUM); k = mm ? Number(mm[1]) : before(idx) + 1; upd.push({ ...list[idx], title: `${prefix} отменена` }); }
+      if (cancel) { const mm = list[idx].title.match(SUB_NUM); k = mm ? Number(mm[1]) : before(idx) + 1; upd.push({ ...list[idx], title: excused ? `${prefix} — пропуск по уважительной, не в счёт` : `${prefix} отменена` }); }
       else k = newTotal ? 1 : before(idx) + 1;
       let closed = false;
       for (let i = cancel ? idx + 1 : idx; i < list.length; i++) {
@@ -173,7 +176,7 @@ export function EventSheet({ e, onClose }: { e: CalEvent; onClose: () => void })
         n++;
         await new Promise((r) => setTimeout(r, 250));
       }
-      await setTrainMark(store, e.id, null); await refreshEvents(); toast('Номера занятий обновлены в Google Календаре'); onClose();
+      await setTrainMark(store, e.id, why === 'excused' ? 'excused' : null); await refreshEvents(); toast(why === 'excused' ? 'Пропуск не в счёт, номера сдвинуты в Google Календаре' : 'Номера занятий обновлены в Google Календаре'); onClose();
     } catch (err) { setState(`Остановилась: изменено ${n} из ${plan.length}. ${(err as Error).message}`); }
   };
 
@@ -188,9 +191,9 @@ export function EventSheet({ e, onClose }: { e: CalEvent; onClose: () => void })
         <>
           <span className="lbl-t">Как прошло занятие</span>
           <div className="kinds" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
-            {canc ? <button className="kind" type="button" aria-pressed="true">Отменили<small>не считается</small></button> : <>
+            {canc ? <button className="kind" type="button" aria-pressed="true">{isExcusedSkip(e.title) ? 'Пропуск по уважительной' : 'Отменили'}<small>не в счёт абонемента</small></button> : <>
               <button className="kind" type="button" aria-pressed={mark === 'went'} onClick={() => { setMark(mark === 'went' ? null : 'went'); onClose(); }}>✓ Была<small>ходила</small></button>
-              <button className="kind" type="button" aria-pressed={mark === 'excused'} onClick={() => { setMark(mark === 'excused' ? null : 'excused'); onClose(); }}>Пропуск<small>по уважительной</small></button>
+              <button className="kind" type="button" aria-pressed={mark === 'excused'} onClick={() => { if (m) prepareRenumber(true, undefined, true); else { setMark(mark === 'excused' ? null : 'excused'); onClose(); } }}>Пропуск<small>по уважительной{m ? ', сдвину номера' : ''}</small></button>
               <button className="kind" type="button" aria-pressed={mark === 'missed'} onClick={() => { setMark(mark === 'missed' ? null : 'missed'); onClose(); }}>Пропуск<small>без уважительной</small></button>
               <button className="kind" type="button" onClick={() => prepareRenumber(true)}>Отменили<small>сдвину номера</small></button>
             </>}
@@ -224,6 +227,7 @@ export function EventSheet({ e, onClose }: { e: CalEvent; onClose: () => void })
           <b>Переименую {plan.length} {plural(plan.length, 'событие', 'события', 'событий')} в Google Календаре:</b>
           <ol className="plan-list">{plan.map((x) => { const dd = new Date(x.start); return <li key={x.id}>{dd.getDate()} {MON[dd.getMonth()]}: {x.title}</li>; })}</ol>
           <div className="row"><button className="btn primary" type="button" onClick={apply}>Применить</button><button className="btn ghost" type="button" onClick={() => setPlan(null)}>Отмена</button></div>
+          {why === 'excused' && <button className="btn ghost" type="button" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={async () => { await setMark('excused'); setPlan(null); onClose(); }}>Только отметить, номера не сдвигать (занятие сгорает)</button>}
         </div>
       )}
       {state && <span className="msg">{state}</span>}

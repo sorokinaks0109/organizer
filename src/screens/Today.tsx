@@ -13,7 +13,7 @@ import { TaskCard } from '../components/Rows';
 import { Tiles } from './Areas';
 import { HealthStrip } from './Health';
 import { IncomeSheet, PayoutSheet } from './Money';
-import { defaultDecember, itemsOn, starOn, starsCount, type MonthPlan } from '../lib/monthPlan';
+import { itemsOn, starOn, starsCount, type MonthPlan } from '../lib/monthPlan';
 
 type Row = { key: string; node: ReactNode };
 
@@ -28,8 +28,8 @@ export function Today() {
   const [showDone, setShowDone] = useState(false);
   const [vacIncome, setVacIncome] = useState<Partial<Income> | null>(null);
   const [planEdit, setPlanEdit] = useState(false);
-  // «Новогодний декабрь»: пока плана нет — берётся план по умолчанию; сохраняется при первой отметке или правке.
-  const mp: MonthPlan | undefined = store.settings.monthPlan ?? (tKey.slice(0, 7) <= '2026-12' ? defaultDecember() : undefined);
+  // План месяца с звёздочками («Новогодний декабрь») выключен по просьбе: код оставлен, включается флагом monthPlanOn.
+  const mp: MonthPlan | undefined = store.settings.monthPlanOn ? store.settings.monthPlan : undefined;
   const inPlanMonth = !!mp && day.slice(0, 7) === mp.ym;
   const togglePlan = (text: string) => {
     if (!mp) return;

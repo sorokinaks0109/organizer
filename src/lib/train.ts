@@ -1,6 +1,6 @@
 // Посещения занятий по абонементу: была, пропуск по уважительной или без, отменили; оплаты абонемента; текст для преподавателя.
 // Отметки хранятся в настройках (раньше «была/пропустила» лежали в event_links — их тоже читаем).
-import { isCancelled, SUB_NUM, type CalEvent } from './gcal';
+import { isCancelled, isExcusedSkip, SUB_NUM, type CalEvent } from './gcal';
 import { MON, parseIso, WD } from './dates';
 import type { useStore } from './store';
 
@@ -50,7 +50,8 @@ export function attendanceText(list: CalEvent[], mark: (e: CalEvent) => TrainMar
   for (const e of list) {
     const d = parseIso(e.day), num = e.title.match(SUB_NUM)?.[1];
     let st: string;
-    if (isCancelled(e.title)) { st = 'отменено'; cnt.cancelled++; }
+    if (isExcusedSkip(e.title)) { st = 'пропуск по уважительной причине (не в счёт абонемента)'; cnt.excused++; }
+    else if (isCancelled(e.title)) { st = 'отменено'; cnt.cancelled++; }
     else { const m = mark(e); if (m) { st = MARK_NAME[m]; cnt[m]++; } else { st = 'не отмечено'; cnt.open++; } }
     const when = `${dd(e.day)} ${WD[d.getDay()]}${e.time ? ' ' + e.time : ''}`;
     const note = makeupNote(e.title);

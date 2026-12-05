@@ -48,6 +48,8 @@ export type Settings = {
   debts?: import('./debts').Debt[];
   /** План месяца с адвент-календарём («Новогодний декабрь»). */
   monthPlan?: import('./monthPlan').MonthPlan;
+  /** Показывать план месяца со звёздочками (выключен). */
+  monthPlanOn?: boolean;
 };
 
 /** Событие Google Календаря в том виде, в каком его отдаёт функция gcal. */
