@@ -1,7 +1,7 @@
 // Долги и кредиты: актуальный остаток, ежемесячный платёж, график погашения и строка в плане платежей.
 // Хранятся в настройках (settings.debts). Оплата строки в «Деньгах» уменьшает остаток сама.
 import type { useStore } from './store';
-import { periodOf, type PayKey } from './money';
+import { periodOf, planRef, type PayKey } from './money';
 import { todayIso, ymShift } from './dates';
 import { monthOrNew, saveMonth } from './moneyActions';
 import type { PlanRow } from './types';
@@ -137,4 +137,14 @@ export async function applyBankSchedule(store: Store, d: Debt, rows: { ym: strin
   for (const r of rows) if (r.sum !== payment) amounts[r.ym] = r.sum;
   const balance = r2(rows.reduce((a, r) => a + r.sum, 0));
   await saveDebt(store, { ...d, balance, balanceAt: todayIso(), payment, rate: null, firstYm: rows[0].ym, amounts, inPlan: d.inPlan ?? true, closed: false });
+}
+
+/** Досрочно погасила целиком: долг закрыт, будущие неоплаченные строки исчезают,
+ *  в текущей выплате — одна оплаченная строка «полное погашение» и расход на эту сумму. */
+export async function payOffDebt(store: Store, d: Debt, amount: number) {
+  await saveDebt(store, { ...d, balance: 0, balanceAt: todayIso(), closed: true });
+  const day = todayIso(), p = periodOf(day);
+  const row: PlanRow = { id: `payoff-${d.id}`, name: `${d.name} — полное погашение`, sum: amount, cat: 'Кредиты', paid: true, paid_sum: amount, paid_on: day, once: true };
+  await saveMonth(store, p.ym, (m) => { m.plan[p.key] = [...(m.plan[p.key] || []).filter((r) => r.id !== row.id), row]; });
+  await store.insert('expenses', { what: row.name, amount, category: 'Кредиты', wb: false, spent_on: day, kind: 'payment', plan_ref: planRef(p, row.id), from_reserve: false });
 }

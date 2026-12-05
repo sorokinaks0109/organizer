@@ -4,7 +4,7 @@ import { useStore } from '../lib/store';
 import { useApp } from '../lib/context';
 import { money, todayIso, ymShift, ymTitle } from '../lib/dates';
 import { PAY, type PayKey } from '../lib/money';
-import { applyBankSchedule, deleteDebt, saveDebt, schedule, scheduleStart, setDebtAmount, type Debt } from '../lib/debts';
+import { applyBankSchedule, payOffDebt, deleteDebt, saveDebt, schedule, scheduleStart, setDebtAmount, type Debt } from '../lib/debts';
 import { parseBankSchedule, usualPayment } from '../lib/bankSchedule';
 import { imageForAi } from '../lib/actions';
 import { callFn } from '../lib/supabase';
@@ -21,6 +21,8 @@ export function Debts() {
   const [show, setShow] = useState<string | null>(null);
   const [amt, setAmt] = useState<{ d: Debt; ym: string; sum: string } | null>(null);
   const [bank, setBank] = useState<Debt | null>(null);
+  const [off, setOff] = useState<{ d: Debt; sum: string } | null>(null);
+  const toast = useToast();
   const total = open.reduce((a, d) => a + d.balance, 0), monthly = open.reduce((a, d) => a + d.payment, 0);
   return (
     <>
@@ -39,7 +41,10 @@ export function Debts() {
             <div className="kv"><span>Платить с</span><span>{PAY[d.key].name.toLowerCase()}</span></div>
             <div className="kv"><span>Первый платёж</span><span>{monthYear(start)}</span></div>
             <div className="kv"><span>Последний платёж</span><span>{stuck ? 'платёж не покрывает проценты' : last ? `${monthYear(last.ym)} · всего ${plan.length}` : '—'}</span></div>
-            <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setBank(d)}>📷 Обновить по графику банка</button>
+            <div className="row">
+              <button type="button" className="btn" onClick={() => setBank(d)}>📷 Обновить по графику банка</button>
+              <button type="button" className="btn" onClick={() => setOff({ d, sum: String(d.balance) })}>Погасить полностью</button>
+            </div>
             <span className="mini">{d.inPlan ? 'Вписан в предстоящие платежи: оплатишь в «Деньгах» — остаток уменьшится сам.' : 'Не вписан в платежи.'} Остаток на {d.balanceAt.split('-').reverse().join('.')}.</span>
             {plan.length > 0 && <button type="button" className="paidtoggle" aria-expanded={show === d.id} onClick={() => setShow(show === d.id ? null : d.id)}><span>График платежей</span><b>{show === d.id ? '▴' : '▾'}</b></button>}
             {show === d.id && (
@@ -67,6 +72,18 @@ export function Debts() {
           <div className="row">
             <button className="btn primary" type="button" onClick={async () => { await setDebtAmount(store, amt.d.id, amt.ym, Number(amt.sum.replace(/\s/g, '').replace(',', '.')) || 0); setAmt(null); }}>Сохранить</button>
             {amt.d.amounts?.[amt.ym] !== undefined && <button className="btn ghost" type="button" onClick={async () => { await setDebtAmount(store, amt.d.id, amt.ym, amt.d.payment); setAmt(null); }}>Вернуть обычный</button>}
+          </div>
+        </Sheet>
+      )}
+      {off && (
+        <Sheet open onClose={() => setOff(null)}>
+          <h3>{off.d.name}: погасить полностью</h3>
+          <span className="mini">Сколько заплатила банку. При досрочном погашении сумма обычно меньше остатка в органайзере — проценты пересчитываются; точную смотри в приложении банка.</span>
+          <input className="field amount" inputMode="decimal" value={off.sum} aria-label="Сумма погашения" onChange={(e) => setOff({ ...off, sum: e.target.value })} />
+          <span className="mini">Кредит закроется, все будущие платежи по нему исчезнут из плана, в текущей выплате появится одна оплаченная строка «полное погашение» и расход на эту сумму.</span>
+          <div className="row">
+            <button className="btn primary" type="button" disabled={!(Number(off.sum.replace(/\s/g, '').replace(',', '.')) > 0)} onClick={async () => { const d = off.d; await payOffDebt(store, d, Number(off.sum.replace(/\s/g, '').replace(',', '.'))); setOff(null); toast(`${d.name}: погашен, будущие платежи убраны`); }}>Погасить</button>
+            <button className="btn ghost" type="button" onClick={() => setOff(null)}>Отмена</button>
           </div>
         </Sheet>
       )}
