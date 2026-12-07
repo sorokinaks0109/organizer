@@ -25,6 +25,8 @@ type Store = Tables & {
   saveSettings: (patch: Partial<Settings>) => Promise<void>;
   /** Данные на этот момент — для нескольких записей подряд, когда store из замыкания уже устарел. */
   snapshot: () => Tables;
+  /** Настройки на этот момент (с учётом только что сохранённого). */
+  settingsNow: () => Settings;
   reload: () => Promise<void>;
 };
 
@@ -42,6 +44,8 @@ export function StoreProvider({ userId, children, onError }: { userId: string; c
   const [loaded, setLoaded] = useState(!!cached);
   const [online, setOnline] = useState(navigator.onLine);
   const dataRef = useRef(data); dataRef.current = data;
+  // Настройки на этот момент: несколько сохранений подряд в одном действии не затирают друг друга.
+  const settingsRef = useRef(settings); settingsRef.current = settings;
 
   // Номер последней загрузки каждой таблицы: ответ более старой загрузки, пришедший позже,
   // не должен затирать свежие данные (иначе правка «не сохраняется с первого раза»).
@@ -130,12 +134,14 @@ export function StoreProvider({ userId, children, onError }: { userId: string; c
       fetchTable(t).catch(() => {});
     },
     saveSettings: async (patch) => {
-      const next = { ...settings, ...patch };
+      const next = { ...settingsRef.current, ...patch };
+      settingsRef.current = next;
       setSettings(next);
       const { error } = await supabase!.from('settings').upsert({ user_id: userId, data: next });
       if (error) fail(error);
     },
     snapshot: () => dataRef.current,
+    settingsNow: () => settingsRef.current,
   }), [data, settings, loaded, online, reload, fail, fetchTable, userId]);
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;

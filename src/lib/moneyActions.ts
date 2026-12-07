@@ -31,7 +31,7 @@ export async function saveMonth(store: Store, ym: string, mut: (m: MoneyMonth) =
 export async function payRow(store: Store, p: Period, row: PlanRow, sum = row.sum) {
   const day = todayIso();
   // Платёж по долгу: остаток долга уменьшается на часть платежа без процентов.
-  const debt = row.debt ? (store.settings.debts || []).find((d) => d.id === row.debt) : undefined;
+  const debt = row.debt ? ((store.settingsNow?.() ?? store.settings).debts || []).find((d) => d.id === row.debt) : undefined;
   const principal = debt ? principalOf(debt, sum) : 0;
   await saveMonth(store, p.ym, (m) => { m.plan[p.key] = (m.plan[p.key] || []).map((r) => (r.id === row.id ? { ...r, paid: true, paid_sum: sum, paid_on: day, ...(debt ? { debt_principal: principal } : {}) } : r)); });
   if (debt) await debtPaid(store, debt.id, principal, 1);

@@ -21,7 +21,7 @@ export function trainMark(store: Pick<Store, 'settings' | 'event_links'>, id: st
 }
 
 export async function setTrainMark(store: Store, id: string, mark: TrainMark | null) {
-  const all = { ...store.settings.trainMarks };
+  const all = { ...(store.settingsNow?.() ?? store.settings).trainMarks };
   if (mark) all[id] = mark; else delete all[id];
   await store.saveSettings({ trainMarks: all });
   // Старая отметка в event_links перебила бы снятую — убираем её.

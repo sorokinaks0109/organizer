@@ -12,7 +12,9 @@ import { CHECK, Icon, Sheet, sc, useToast } from '../components/ui';
 import { TaskCard } from '../components/Rows';
 import { Tiles } from './Areas';
 import { HealthStrip } from './Health';
-import { IncomeSheet, PayoutSheet } from './Money';
+import { IncomeSheet, openMoneyTab, PayoutSheet } from './Money';
+import { BonusSheet } from './Bonus';
+import { bonusSummary, type Bonus } from '../lib/bonus';
 import { itemsOn, starOn, starsCount, type MonthPlan } from '../lib/monthPlan';
 
 type Row = { key: string; node: ReactNode };
@@ -28,6 +30,7 @@ export function Today() {
   const [showDone, setShowDone] = useState(false);
   const [vacIncome, setVacIncome] = useState<Partial<Income> | null>(null);
   const [planEdit, setPlanEdit] = useState(false);
+  const [bonus, setBonus] = useState<Bonus | null>(null);
   // План месяца с звёздочками («Новогодний декабрь») выключен по просьбе: код оставлен, включается флагом monthPlanOn.
   const mp: MonthPlan | undefined = store.settings.monthPlanOn ? store.settings.monthPlan : undefined;
   const inPlanMonth = !!mp && day.slice(0, 7) === mp.ym;
@@ -120,6 +123,23 @@ export function Today() {
           <b>Отпускные ≈{money(v.amount)}</b>
           <small><span className="mut">{v.days} {plural(v.days, 'день', 'дня', 'дней')} отпуска с {parseIso(v.vacation.start).getDate()} {MON[parseIso(v.vacation.start).getMonth()]}</span></small>
           <button className="pill" type="button" onClick={() => setVacIncome({ what: 'Отпускные', source: 'Отпускные', amount: Math.round(v.amount), got_on: v.date, target: 'reserve' })}>Пришли? Отметить и распределить</button>
+        </span>
+      </div>
+    ) });
+  }
+  // Премия в свой день: подтвердить, что пришла, и распределить в «Деньгах».
+  for (const b of store.settings.bonuses || []) {
+    if (b.date !== day) continue;
+    const left = b.rows.filter((r) => !r.paid).length;
+    if (b.got && !left) continue;
+    rows.push({ key: '0', node: (
+      <div className="tl">
+        <span className="tm">премия</span><span className="mk money">🎁</span>
+        <span className="tx">
+          <b>{b.name} {b.got ? '' : '≈'}{money(b.amount)}{b.got ? ' пришла' : ''}</b>
+          <small><span className="mut">{b.rows.length ? `распределено ${money(bonusSummary(b).planned)} · осталось отметить ${left}` : 'ещё не распределена'}</span></small>
+          {!b.got ? <button className="pill" type="button" onClick={() => setBonus(b)}>Пришла? Подтвердить сумму</button>
+            : <button className="pill" type="button" onClick={() => { openMoneyTab('plan'); go({ name: 'money' }); }}>Распределить</button>}
         </span>
       </div>
     ) });
@@ -226,6 +246,7 @@ export function Today() {
       {noDate.length > 0 && <button className="linkrow" type="button" onClick={() => setUndated(true)}><b>Без срока</b><span>{noDate.length} {plural(noDate.length, 'дело', 'дела', 'дел')} ›</span></button>}
       <Tiles />
       {planEdit && mp && <PlanSheet plan={mp} day={day} onClose={() => setPlanEdit(false)} />}
+      {bonus && <BonusSheet b={bonus} onClose={() => setBonus(null)} />}
       {payout && <PayoutSheet p={payout} onClose={() => setPayout(null)} />}
       {vacIncome && <IncomeSheet income={null} preset={vacIncome} onClose={() => setVacIncome(null)} />}
       <Sheet open={undated} onClose={() => setUndated(false)}>

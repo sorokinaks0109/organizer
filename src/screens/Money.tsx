@@ -6,6 +6,7 @@ import { addDays, cap1, iso, MON, MON_N, MON_SHORT, money, parseIso, plural, tod
 import { bounds, nextPeriod, PAY, periodOf, prevPeriod, reserveState, rowCost, samePeriod, SAVING_CATS, TRANSFER, type PayKey, type Period } from '../lib/money';
 import { vacationPayments } from '../lib/payroll';
 import { syncPreview } from '../lib/planSync';
+import { BonusCard, BonusSheet } from './Bonus';
 import { addIncome, confirmPayout, deleteExpense, deleteIncome, addBulkRows, deleteRow, monthOrNew, undoTransfer, moveRow, payoutFor, payRow, reserveIn, reserveOut, resetExpected, saveRow, saveRowForward, setExpected, syncForward, summaryFor, unconfirmPayout, unpayRow } from '../lib/moneyActions';
 import { payYmOf, setDebtAmount } from '../lib/debts';
 import { parseBulk } from '../lib/bulk';
@@ -23,13 +24,15 @@ function useSpendCats() {
   return [...new Set([...DEFAULT_SPEND_CATS, ...(settings.planCats?.length ? settings.planCats : DEFAULT_PLAN_CATS), ...(settings.spendCats || [])])]
     .sort((a, b) => (a === 'Прочее' ? 1 : b === 'Прочее' ? -1 : a.localeCompare(b, 'ru')));
 }
-function usePlanCats() {
+export function usePlanCats() {
   const { settings } = useStore();
   return settings.planCats?.length ? settings.planCats : DEFAULT_PLAN_CATS;
 }
 
 type Tab = 'now' | 'plan' | 'stats';
 let rememberedTab: Tab = 'now';
+/** Открыть «Деньги» сразу на нужной вкладке (например, из ленты дня — на «План»). */
+export const openMoneyTab = (t: Tab) => { rememberedTab = t; };
 
 /** Деньги — три вкладки: «Сейчас» (сколько в день, что оплатить, траты), «План» (лента выплат вперёд), «Итоги». */
 export function Money() {
@@ -243,6 +246,8 @@ function PlanTab() {
   const [ahead, setAhead] = useState(0);
   const [bulk, setBulk] = useState(false);
   const [sync, setSync] = useState(false);
+  const [newBonus, setNewBonus] = useState(false);
+  const bonuses = [...(store.settings.bonuses || [])].sort((a, b) => a.date.localeCompare(b.date));
   const [sheet, setSheet] = useState<{ p: Period; what: 'payout' | 'new' | PlanRow } | null>(null);
   const [income, setIncome] = useState<Partial<Income> | null>(null);
   const reserve = reserveState(store.money_months, store.incomes);
@@ -267,11 +272,18 @@ function PlanTab() {
       <div className="row">
         <button type="button" className="btn" onClick={() => setBulk(true)}>＋ Платежи списком</button>
         <button type="button" className="btn" onClick={() => setSync(true)}>Как в текущем месяце — дальше</button>
+        <button type="button" className="btn" onClick={() => setNewBonus(true)}>🎁 ＋ Премия</button>
       </div>
-      {periods.map((q) => <PlanCard key={q.ym + q.key} q={q} onSheet={(what) => setSheet({ p: q, what })} onVacation={setIncome} />)}
+      {/* Премии — между выплатами, в свой день; давние полностью распределённые не показываем. */}
+      {bonuses.filter((b) => b.date < bounds(periods[0]).start && (b.rows.some((r) => !r.paid) || !b.got)).map((b) => <BonusCard key={b.id} b={b} />)}
+      {periods.map((q) => <div key={q.ym + q.key} style={{ display: 'contents' }}>
+        <PlanCard q={q} onSheet={(what) => setSheet({ p: q, what })} onVacation={setIncome} />
+        {bonuses.filter((b) => b.date >= bounds(q).start && b.date <= bounds(q).end).map((b) => <BonusCard key={b.id} b={b} />)}
+      </div>)}
       <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={() => setAhead(ahead + 6)}>Показать дальше ›</button>
       {bulk && <BulkSheet onClose={() => setBulk(false)} />}
       {sync && <SyncSheet onClose={() => setSync(false)} />}
+      {newBonus && <BonusSheet b={null} onClose={() => setNewBonus(false)} />}
       {sheet?.what === 'payout' && <PayoutSheet p={sheet.p} onClose={() => setSheet(null)} />}
       {sheet && sheet.what !== 'payout' && <RowSheet key={sheet.what === 'new' ? 'new' : sheet.what.id} p={sheet.p} row={sheet.what === 'new' ? null : sheet.what} onClose={() => setSheet(null)} />}
       {income && <IncomeSheet key="preset" income={null} preset={income} onClose={() => setIncome(null)} />}

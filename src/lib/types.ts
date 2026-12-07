@@ -50,6 +50,8 @@ export type Settings = {
   monthPlan?: import('./monthPlan').MonthPlan;
   /** Показывать план месяца со звёздочками (выключен). */
   monthPlanOn?: boolean;
+  /** Премии и другие крупные выплаты со своим распределением. */
+  bonuses?: import('./bonus').Bonus[];
 };
 
 /** Событие Google Календаря в том виде, в каком его отдаёт функция gcal. */

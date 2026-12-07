@@ -56,7 +56,8 @@ export function summarize(month: MoneyMonth | null | undefined, p: Period, expen
   const rows = month?.plan[p.key] ?? [];
   const expected = expectedOverride ?? (Number(month?.income[p.key]) || 0);
   const received = !!month?.got[p.key];
-  const extra = total(incomes.filter((i) => i.target === 'live' && !i.plan_ref && inRange(i.got_on)), (i) => i.amount);
+  // «live:…» — часть премии, отданная на жизнь: считается в деньгах периода.
+  const extra = total(incomes.filter((i) => i.target === 'live' && (!i.plan_ref || i.plan_ref.startsWith('live:')) && inRange(i.got_on)), (i) => i.amount);
   // «Из резерва» остался только у платежей, оплаченных так раньше; неоплаченные платятся из выплаты, как все.
   const viaReserve = (r: PlanRow) => !!r.reserve && r.paid;
   const own = rows.filter((r) => !viaReserve(r));

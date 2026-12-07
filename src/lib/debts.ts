@@ -61,6 +61,9 @@ export function scheduleStart(store: Pick<Store, 'money_months'>, d: Pick<Debt, 
   return row?.paid ? ymShift(now, 1) : now;
 }
 
+/** Долги на этот момент — с учётом только что сохранённого в этом же действии. */
+const debtsNow = (store: Store) => (store.settingsNow?.() ?? store.settings).debts || [];
+
 async function saveDebts(store: Store, debts: Debt[]) { await store.saveSettings({ debts }); }
 
 /** Строки долга — ровно в месяцах графика, со своей суммой в каждом; в остальных будущих месяцах строки нет.
@@ -90,7 +93,7 @@ async function putInPlan(store: Store, d: Debt) {
 
 /** Сумма платежа в отдельный месяц (из графика или из строки плана). Совпадает с обычной — особая сумма убирается. */
 export async function setDebtAmount(store: Store, debtId: string, payYm: string, sum: number) {
-  const d = (store.settings.debts || []).find((x) => x.id === debtId);
+  const d = debtsNow(store).find((x) => x.id === debtId);
   if (!d) return;
   const amounts = { ...d.amounts };
   if (sum === d.payment) delete amounts[payYm]; else amounts[payYm] = sum;
@@ -107,25 +110,25 @@ async function dropFromPlan(store: Store, d: Debt) {
 }
 
 export async function saveDebt(store: Store, d: Debt) {
-  const list = store.settings.debts || [];
+  const list = debtsNow(store);
   const next = list.some((x) => x.id === d.id) ? list.map((x) => (x.id === d.id ? d : x)) : [...list, d];
   await saveDebts(store, next);
   if (d.inPlan && !d.closed) await putInPlan(store, d); else await dropFromPlan(store, d);
 }
 
 export async function deleteDebt(store: Store, d: Debt) {
-  await saveDebts(store, (store.settings.debts || []).filter((x) => x.id !== d.id));
+  await saveDebts(store, debtsNow(store).filter((x) => x.id !== d.id));
   await dropFromPlan(store, d);
 }
 
 /** Платёж по долгу оплачен (или снят): остаток меняется на часть платежа без процентов. */
 export async function debtPaid(store: Store, debtId: string, principal: number, sign: 1 | -1) {
-  const d = (store.settings.debts || []).find((x) => x.id === debtId);
+  const d = debtsNow(store).find((x) => x.id === debtId);
   if (!d) return null;
   const balance = Math.max(0, r2(d.balance - sign * principal));
   const closed = balance <= 0.009;
   const next: Debt = { ...d, balance, balanceAt: todayIso(), closed };
-  await saveDebts(store, (store.settings.debts || []).map((x) => (x.id === d.id ? next : x)));
+  await saveDebts(store, debtsNow(store).map((x) => (x.id === d.id ? next : x)));
   if (closed && !d.closed) await dropFromPlan(store, next);
   return next;
 }
