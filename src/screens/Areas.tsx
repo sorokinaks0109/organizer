@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 import { useStore } from '../lib/store';
 import { useApp } from '../lib/context';
-import { classify, isCancelled, SUB_NUM, type CalEvent } from '../lib/gcal';
+import { classify, isCancelled, isExcusedSkip, SUB_NUM, type CalEvent } from '../lib/gcal';
 import { attendanceText, makeupNote, setTrainMark, trainMark, type TrainMark } from '../lib/train';
 import { fmtDate, todayIso, iso, addDays } from '../lib/dates';
 import { COLORS, PROJECT_STATUS, statusOf, type Area, type Color, type Project, type ProjectStatus } from '../lib/types';
@@ -160,7 +160,9 @@ function AttendanceSheet({ list, onClose }: { list: CalEvent[]; onClose: () => v
     await store.saveSettings({ trainPays: [...pays, { id: crypto.randomUUID(), date: pay.date, sum: Number(pay.sum) || null, note: pay.note.trim() || undefined }] });
     setPay(null);
   };
-  const MARKS: [TrainMark, string][] = [['went', 'Была'], ['excused', 'Уважит.'], ['missed', 'Без уважит.']];
+  // Здесь — только отметки без последствий. Пропуск по уважительной, отмена и отработка сдвигают номера
+  // абонемента в календаре — это делает карточка занятия, поэтому они открывают её (одна логика на всё).
+  const MARKS: [TrainMark, string][] = [['went', 'Была'], ['missed', 'Пропуск в счёт']];
   return (
     <Sheet open onClose={onClose}>
       <h3>Посещения</h3>
@@ -185,11 +187,10 @@ function AttendanceSheet({ list, onClose }: { list: CalEvent[]; onClose: () => v
           <div key={e.id} className="pv-card" style={{ gap: 6 }}>
             <span><b>{fmtDate(e.day)}</b>{e.time ? `, ${e.time}` : ''}{num ? ` · №${num}` : ''}</span>
             {makeupNote(e.title) && <span className="mini">{makeupNote(e.title)}</span>}
-            {canc ? <span className="mini">отменено</span> : (
+            {canc ? <button type="button" className="chip sm" style={{ alignSelf: 'flex-start' }} onClick={() => { onClose(); openEvent(e); }}>{isExcusedSkip(e.title) ? 'пропуск по уважительной, не в счёт' : 'отменено'} ›</button> : (
               <div className="chips">
                 {MARKS.map(([k, l]) => <button key={k} type="button" className="chip sm" aria-pressed={m === k} onClick={() => setTrainMark(store, e.id, m === k ? null : k)}>{l}</button>)}
-                {/* Отмену и отработку делаем в карточке занятия: там сдвигаются номера и переносится день. */}
-                <button type="button" className="chip sm" onClick={() => { onClose(); openEvent(e); }}>Отменили / отработка…</button>
+                <button type="button" className="chip sm" aria-pressed={m === 'excused'} onClick={() => { onClose(); openEvent(e); }}>{m === 'excused' ? 'По уважительной ›' : 'По уважительной, отмена, отработка ›'}</button>
               </div>
             )}
           </div>

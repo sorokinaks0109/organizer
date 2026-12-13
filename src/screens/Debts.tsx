@@ -4,7 +4,7 @@ import { useStore } from '../lib/store';
 import { useApp } from '../lib/context';
 import { money, todayIso, ymShift, ymTitle } from '../lib/dates';
 import { PAY, type PayKey } from '../lib/money';
-import { applyBankSchedule, payOffDebt, deleteDebt, saveDebt, schedule, scheduleStart, setDebtAmount, type Debt } from '../lib/debts';
+import { applyBankSchedule, findPayoff, payOffDebt, undoPayoff, deleteDebt, saveDebt, schedule, scheduleStart, setDebtAmount, type Debt } from '../lib/debts';
 import { parseBankSchedule, usualPayment } from '../lib/bankSchedule';
 import { imageForAi } from '../lib/actions';
 import { callFn } from '../lib/supabase';
@@ -63,7 +63,16 @@ export function Debts() {
       })}
       {!open.length && <div className="empty">Долгов нет. Добавь кредит, рассрочку или долг — посчитаю, когда он закончится, и впишу платёж в план.</div>}
       <button type="button" className="addbtn" onClick={() => setEdit('new')}>＋ Долг или кредит</button>
-      {closed.length > 0 && <div className="block"><div className="bh"><h4>Закрытые</h4></div>{closed.map((d) => <button key={d.id} type="button" className="sprow" onClick={() => setEdit(d)}><span className="ic">✓</span><span>{d.name}<small>закрыт</small></span><span className="sm" /></button>)}</div>}
+      {closed.length > 0 && <div className="block"><div className="bh"><h4>Закрытые</h4></div>{closed.map((d) => {
+        const po = findPayoff(store, d);
+        return (
+          <div key={d.id} className="sprow" style={{ alignItems: 'center' }}>
+            <span className="ic">✓</span>
+            <button type="button" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', color: 'inherit', font: 'inherit' }} onClick={() => setEdit(d)}>{d.name}<small>{po ? `погашен ${po.row.paid_on?.split('-').reverse().join('.')} · ${money(po.row.paid_sum ?? po.row.sum)}` : 'закрыт'}</small></button>
+            <button type="button" className="btn ghost" style={{ marginLeft: 'auto', paddingInline: 0 }} onClick={async () => { await undoPayoff(store, d); toast(po ? `${d.name}: погашение отменено, платежи вернулись в план` : `${d.name}: снова открыт`); }}>{po ? 'Отменить погашение' : 'Открыть снова'}</button>
+          </div>
+        );
+      })}</div>}
       {amt && (
         <Sheet open onClose={() => setAmt(null)}>
           <h3>Платёж: {monthYear(amt.ym)}</h3>
@@ -80,7 +89,7 @@ export function Debts() {
           <h3>{off.d.name}: погасить полностью</h3>
           <span className="mini">Сколько заплатила банку. При досрочном погашении сумма обычно меньше остатка в органайзере — проценты пересчитываются; точную смотри в приложении банка.</span>
           <input className="field amount" inputMode="decimal" value={off.sum} aria-label="Сумма погашения" onChange={(e) => setOff({ ...off, sum: e.target.value })} />
-          <span className="mini">Кредит закроется, все будущие платежи по нему исчезнут из плана, в текущей выплате появится одна оплаченная строка «полное погашение» и расход на эту сумму.</span>
+          <span className="mini">Кредит закроется, все будущие платежи по нему исчезнут из плана, в текущей выплате появится одна оплаченная строка «полное погашение» и расход на эту сумму. Передумала — «Отменить погашение» в «Закрытых» или сними галочку со строки, и всё вернётся.</span>
           <div className="row">
             <button className="btn primary" type="button" disabled={!(Number(off.sum.replace(/\s/g, '').replace(',', '.')) > 0)} onClick={async () => { const d = off.d; await payOffDebt(store, d, Number(off.sum.replace(/\s/g, '').replace(',', '.'))); setOff(null); toast(`${d.name}: погашен, будущие платежи убраны`); }}>Погасить</button>
             <button className="btn ghost" type="button" onClick={() => setOff(null)}>Отмена</button>

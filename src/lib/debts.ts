@@ -142,12 +142,64 @@ export async function applyBankSchedule(store: Store, d: Debt, rows: { ym: strin
   await saveDebt(store, { ...d, balance, balanceAt: todayIso(), payment, rate: null, firstYm: rows[0].ym, amounts, inPlan: d.inPlan ?? true, closed: false });
 }
 
+/** Что оплата строки плана делает с долгом. Одна логика для «Денег», премии и «Долгов»:
+ *  обычный платёж уменьшает остаток на часть без процентов, полное погашение (payoff) закрывает долг.
+ *  Возвращает, что запомнить в строке, чтобы потом откатить. */
+export async function debtOnPay(store: Store, row: PlanRow, sum: number): Promise<Partial<PlanRow>> {
+  const d = row.debt ? debtsNow(store).find((x) => x.id === row.debt) : undefined;
+  if (!d) return {};
+  if (row.payoff) {
+    await saveDebt(store, { ...d, balance: 0, balanceAt: todayIso(), closed: true });
+    return { debt_principal: d.balance };
+  }
+  const principal = principalOf(d, sum);
+  await debtPaid(store, d.id, principal, 1);
+  return { debt_principal: principal };
+}
+
+/** Оплату сняли: долг возвращается — остаток как был, будущие платежи снова в плане. */
+export async function debtOnUnpay(store: Store, row: PlanRow) {
+  if (!row.debt || row.debt_principal === undefined) return;
+  if (!row.payoff) { if (row.debt_principal) await debtPaid(store, row.debt, row.debt_principal, -1); return; }
+  const d = debtsNow(store).find((x) => x.id === row.debt);
+  if (d) await saveDebt(store, { ...d, balance: row.debt_principal, balanceAt: todayIso(), closed: false });
+}
+
+/** Строка снова «к оплате»: без суммы, даты и отметок оплаты. */
+export function unpaidRow(r: PlanRow): PlanRow {
+  const { paid_sum: _a, paid_on: _b, debt_principal: _c, ...rest } = r; void _a; void _b; void _c;
+  return { ...rest, paid: false };
+}
+
+export const payoffRowId = (d: Pick<Debt, 'id'>) => `payoff-${d.id}`;
+
 /** Досрочно погасила целиком: долг закрыт, будущие неоплаченные строки исчезают,
- *  в текущей выплате — одна оплаченная строка «полное погашение» и расход на эту сумму. */
+ *  в текущей выплате — одна оплаченная строка «полное погашение» и расход на эту сумму.
+ *  Снять галочку с этой строки (или «Отменить погашение» в «Долгах») — долг вернётся. */
 export async function payOffDebt(store: Store, d: Debt, amount: number) {
-  await saveDebt(store, { ...d, balance: 0, balanceAt: todayIso(), closed: true });
   const day = todayIso(), p = periodOf(day);
-  const row: PlanRow = { id: `payoff-${d.id}`, name: `${d.name} — полное погашение`, sum: amount, cat: 'Кредиты', paid: true, paid_sum: amount, paid_on: day, once: true };
+  const base: PlanRow = { id: payoffRowId(d), name: `${d.name} — полное погашение`, sum: amount, cat: 'Кредиты', paid: false, once: true, debt: d.id, payoff: true };
+  const extra = await debtOnPay(store, base, amount);
+  const row: PlanRow = { ...base, ...extra, paid: true, paid_sum: amount, paid_on: day };
   await saveMonth(store, p.ym, (m) => { m.plan[p.key] = [...(m.plan[p.key] || []).filter((r) => r.id !== row.id), row]; });
   await store.insert('expenses', { what: row.name, amount, category: 'Кредиты', wb: false, spent_on: day, kind: 'payment', plan_ref: planRef(p, row.id), from_reserve: false });
+}
+
+/** Где лежит оплаченная строка погашения долга (в плане месяца), если погашали из «Долгов». */
+export function findPayoff(store: Store, d: Debt): { ym: string; key: PayKey; row: PlanRow } | null {
+  for (const m of store.money_months) for (const key of ['avans', 'zp'] as PayKey[]) {
+    const row = (m.plan[key] || []).find((r) => r.id === payoffRowId(d) && r.paid);
+    if (row) return { ym: m.ym, key, row };
+  }
+  return null;
+}
+
+/** Отменить погашение из «Долгов»: строка и расход убираются, долг возвращается. */
+export async function undoPayoff(store: Store, d: Debt) {
+  const f = findPayoff(store, d);
+  if (f) {
+    await saveMonth(store, f.ym, (m) => { m.plan[f.key] = (m.plan[f.key] || []).filter((r) => r.id !== f.row.id); });
+    await store.remove('expenses', { plan_ref: planRef({ ym: f.ym, key: f.key }, f.row.id) });
+    await debtOnUnpay(store, f.row);
+  } else await saveDebt(store, { ...d, closed: false });
 }

@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { findPayoff, payOffDebt, undoPayoff } from '../src/lib/debts';
+import { payRow, unpayRow } from '../src/lib/moneyActions';
 import { confirmBonus, payBonusRow, saveBonus, TO_LIVE, TO_RESERVE, unpayBonusRow, type Bonus } from '../src/lib/bonus';
 import { reserveState, summarize } from '../src/lib/money';
 import type { Expense, Income, MoneyMonth, Settings } from '../src/lib/types';
@@ -53,5 +55,45 @@ describe('премия', () => {
     await unpayBonusRow(s, st().bonuses![0], st().bonuses![0].rows[0]);
     expect(st().debts![0]).toMatchObject({ balance: 62739, closed: false });
     expect(db.expenses).toEqual([]);
+  });
+
+  it('погашение из «Долгов» отменяется — и кнопкой, и галочкой в плане', async () => {
+    const debt = { id: 'oz', name: 'Озон', balance: 62739, balanceAt: '2026-12-16', payment: 12226, rate: null, key: 'avans' as const, inPlan: true, firstYm: '2027-01' };
+    const months: MoneyMonth[] = ['2026-11', '2026-12', '2027-01'].map((ym) => ({ ym, income: {}, got: {}, plan: { avans: ym === '2026-11' ? [] : [{ id: 'debt-oz', name: 'Озон', sum: 12226, cat: 'Кредиты', paid: false, debt: 'oz' }] } }));
+    const { s, db, st } = fakeStore({ debts: [debt] }, months);
+    const future = () => db.money_months.flatMap((m) => m.plan.avans || []).filter((r) => r.id === 'debt-oz' && !r.paid).length;
+    expect(future()).toBe(2);
+
+    await payOffDebt(s, st().debts![0], 60000);
+    expect(st().debts![0]).toMatchObject({ balance: 0, closed: true });
+    expect(future()).toBe(0);
+    expect(db.expenses.map((e) => e.amount)).toEqual([60000]);
+    expect(findPayoff(s, st().debts![0])?.row.paid_sum).toBe(60000);
+
+    // Кнопка «Отменить погашение»
+    await undoPayoff(s, st().debts![0]);
+    expect(st().debts![0]).toMatchObject({ balance: 62739, closed: false });
+    expect(future()).toBe(6); // 62 739 по 12 226 — шесть платежей по графику, январь–июнь
+    expect(db.expenses).toEqual([]);
+    expect(findPayoff(s, st().debts![0])).toBeNull();
+
+    // Ещё раз погасила и сняла галочку со строки в плане — то же самое.
+    await payOffDebt(s, st().debts![0], 60000);
+    const f = findPayoff(s, st().debts![0])!;
+    await unpayRow(s, { ym: f.ym, key: f.key }, f.row);
+    expect(st().debts![0]).toMatchObject({ balance: 62739, closed: false });
+    expect(db.expenses).toEqual([]);
+    expect(db.money_months.flatMap((m) => [...(m.plan.avans || []), ...(m.plan.zp || [])]).some((r) => r.id === 'payoff-oz')).toBe(false);
+  });
+
+  it('обычный платёж по долгу: остаток уменьшается и возвращается', async () => {
+    const debt = { id: 'oz', name: 'Озон', balance: 62739, balanceAt: '2026-12-16', payment: 12226, rate: null, key: 'avans' as const, inPlan: true, firstYm: '2027-01' };
+    const row = { id: 'debt-oz', name: 'Озон', sum: 12226, cat: 'Кредиты', paid: false, debt: 'oz' };
+    const { s, db, st } = fakeStore({ debts: [debt] }, [{ ym: '2026-12', income: {}, got: {}, plan: { avans: [row] } }]);
+    await payRow(s, { ym: '2026-12', key: 'avans' }, row);
+    expect(st().debts![0].balance).toBe(50513);
+    await unpayRow(s, { ym: '2026-12', key: 'avans' }, db.money_months[0].plan.avans![0]);
+    expect(st().debts![0].balance).toBe(62739);
+    expect(db.money_months[0].plan.avans![0]).toMatchObject({ paid: false, debt: 'oz' });
   });
 });

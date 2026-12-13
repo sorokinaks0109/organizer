@@ -194,7 +194,7 @@ export function EventSheet({ e, onClose }: { e: CalEvent; onClose: () => void })
             {canc ? <button className="kind" type="button" aria-pressed="true">{isExcusedSkip(e.title) ? 'Пропуск по уважительной' : 'Отменили'}<small>не в счёт абонемента</small></button> : <>
               <button className="kind" type="button" aria-pressed={mark === 'went'} onClick={() => { setMark(mark === 'went' ? null : 'went'); onClose(); }}>✓ Была<small>ходила</small></button>
               <button className="kind" type="button" aria-pressed={mark === 'excused'} onClick={() => { if (m) prepareRenumber(true, undefined, true); else { setMark(mark === 'excused' ? null : 'excused'); onClose(); } }}>Пропуск<small>по уважительной{m ? ', сдвину номера' : ''}</small></button>
-              <button className="kind" type="button" aria-pressed={mark === 'missed'} onClick={() => { setMark(mark === 'missed' ? null : 'missed'); onClose(); }}>Пропуск<small>без уважительной</small></button>
+              <button className="kind" type="button" aria-pressed={mark === 'missed'} onClick={() => { setMark(mark === 'missed' ? null : 'missed'); onClose(); }}>Пропуск в счёт<small>без уважительной, занятие сгорает</small></button>
               <button className="kind" type="button" onClick={() => prepareRenumber(true)}>Отменили<small>сдвину номера</small></button>
             </>}
           </div>

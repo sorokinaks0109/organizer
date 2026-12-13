@@ -8,7 +8,7 @@
 import type { useStore } from './store';
 import { todayIso } from './dates';
 import { TRANSFER } from './money';
-import { saveDebt } from './debts';
+import { debtOnPay, debtOnUnpay, unpaidRow } from './debts';
 import type { PlanRow } from './types';
 
 type Store = ReturnType<typeof useStore>;
@@ -67,15 +67,12 @@ export async function deleteBonusRow(store: Store, b: Bonus, row: PlanRow) {
 /** Отметить строку сделанной: платёж, перевод в резерв, на жизнь или погашение долга. */
 export async function payBonusRow(store: Store, b: Bonus, row: PlanRow, sum = row.sum) {
   const day = todayIso();
-  let prev: number | undefined;
-  if (row.debt) {
-    const d = (store.settingsNow().debts || []).find((x) => x.id === row.debt);
-    if (d) { prev = d.balance; await saveDebt(store, { ...d, balance: 0, balanceAt: day, closed: true }); }
-  }
+  // Строка-долг в премии — всегда полное погашение (как «Погасить полностью» в «Долгах»).
+  const extra = row.debt ? await debtOnPay(store, { ...row, payoff: true }, sum) : {};
   if (row.cat === TO_RESERVE) await store.insert('incomes', { what: row.name, amount: sum, source: TRANSFER, got_on: day, target: 'reserve', plan_ref: ref(b, row.id) });
   else if (row.cat === TO_LIVE) await store.insert('incomes', { what: row.name, amount: sum, source: TRANSFER, got_on: day, target: 'live', plan_ref: liveRef(b, row.id) });
   else await store.insert('expenses', { what: row.name, amount: sum, category: row.debt ? 'Кредиты' : row.cat, wb: false, spent_on: day, kind: 'payment', plan_ref: ref(b, row.id), from_reserve: false });
-  await saveBonusRow(store, b, { ...row, paid: true, paid_sum: sum, paid_on: day, ...(prev !== undefined ? { debt_principal: prev } : {}) });
+  await saveBonusRow(store, b, { ...row, paid: true, paid_sum: sum, paid_on: day, ...extra });
 }
 
 export async function unpayBonusRow(store: Store, b: Bonus, row: PlanRow, save = true) {
@@ -83,9 +80,6 @@ export async function unpayBonusRow(store: Store, b: Bonus, row: PlanRow, save =
   else if (row.cat === TO_LIVE) await store.remove('incomes', { plan_ref: liveRef(b, row.id) });
   else await store.remove('expenses', { plan_ref: ref(b, row.id) });
   // Погашение снято — долг возвращается с прежним остатком.
-  if (row.debt && row.debt_principal !== undefined) {
-    const d = (store.settingsNow().debts || []).find((x) => x.id === row.debt);
-    if (d) await saveDebt(store, { ...d, balance: row.debt_principal, closed: false });
-  }
-  if (save) { const { paid_sum: _a, paid_on: _b, debt_principal: _c, ...rest } = row; void _a; void _b; void _c; await saveBonusRow(store, b, { ...rest, paid: false }); }
+  if (row.debt) await debtOnUnpay(store, { ...row, payoff: true });
+  if (save) await saveBonusRow(store, b, unpaidRow(row));
 }
