@@ -7,8 +7,6 @@ import { classify, isCancelled } from '../lib/gcal';
 import { absDate, addDays, iso, todayIso } from '../lib/dates';
 import { COLORS, type Color, type Person } from '../lib/types';
 import { Hero, Icon, Sheet, useToast } from '../components/ui';
-import { PayrollCard } from './PayrollCard';
-import { RecurringCard } from './Money';
 import { resetPin } from '../components/Lock';
 
 export function Settings() {
@@ -99,15 +97,7 @@ export function Settings() {
         </label>
       </div>
 
-      <PayrollCard />
-      <RecurringCard />
-
-      <div className="card">
-        <div className="card-t">Деньги</div>
-        <label className="lbl" style={{ flex: 'none' }}>Лимит на Вайлдберриз в месяц, ₽
-          <input className="field" type="number" inputMode="numeric" defaultValue={store.settings.wbLimit ?? 12000} onBlur={(e) => store.saveSettings({ wbLimit: Number(e.target.value) || 0 })} />
-        </label>
-      </div>
+      <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => go({ name: 'payroll' })}>Зарплата, отпуска, лимит Вайлдберриз — теперь в «Деньгах» ›</button>
 
       <div className="card">
         <div className="card-t">Распечатать или отправить</div>

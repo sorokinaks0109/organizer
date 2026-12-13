@@ -208,16 +208,6 @@ label.btn { cursor: pointer; }
 .lock-keys button:active { background: var(--field); }
 
 /* Новогодний декабрь */
-.advent { border: 0; width: 100%; text-align: left; border-radius: 16px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
-  background: linear-gradient(135deg, #1f5f46, #2c7a5a 60%, #b8322a); color: #fff; }
-.advent-t { font-size: 14px; font-weight: 600; }
-.advent-cal { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; }
-.advent-cal i { font-style: normal; font-size: 10.5px; text-align: center; border-radius: 6px; padding: 2px 0; background: rgba(255,255,255,.14); color: rgba(255,255,255,.85); }
-.advent-cal i.on { background: #ffd66b; color: #5a3d00; font-size: 11px; }
-.advent-cal i.now { outline: 1.5px solid #fff; }
-.tl.xmas { --sc: #2c7a5a; --sd: #1f5f46; --sp: #e3f1ea; }
-.tl.xmas small { color: #2c7a5a; }
-.wd b .star { font-style: normal; font-size: 10px; color: #d9a400; margin-left: 1px; vertical-align: super; }
 
 /* Вид «Месяц» на главном экране: сетка с коротким списком дел и событий под каждым числом. */
 .seg { display: flex; gap: 4px; background: var(--surface); border-radius: 12px; padding: 3px; align-self: center; }
@@ -233,7 +223,6 @@ label.btn { cursor: pointer; }
 .md .mb { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 9.5px; line-height: 1.2; padding: 1px 2px; border-radius: 4px; overflow: hidden; overflow-wrap: anywhere; hyphens: auto; background: var(--sp); color: var(--sd); }
 .md .mb.bd { font-weight: 600; }
 .md .more { font-size: 9.5px; color: var(--muted); text-align: center; }
-.md .star { font-style: normal; font-size: 9px; color: #e0a100; margin-left: 1px; vertical-align: top; }
 
 /* Предупреждение о накладке в карточке разбора. */
 .clash { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.35; padding: 8px 10px; border-radius: 10px; background: var(--surface); color: var(--muted); }

@@ -14,6 +14,7 @@ import { Today } from './screens/Today';
 import { AreaView, Tiles } from './screens/Areas';
 import { Money, Reserve, Stats } from './screens/Money';
 import { Debts } from './screens/Debts';
+import { PayrollScreen } from './screens/PayrollCard';
 import { Wishes } from './screens/Wishes';
 import { Settings } from './screens/Settings';
 import { Capture, readDraft } from './screens/Capture';
@@ -113,7 +114,7 @@ function Shell() {
   const tab = view.name === 'today' || view.name === 'settings' ? 'today'
     : view.name === 'areas' || view.name === 'area' ? 'areas'
     : view.name === 'wishes' ? 'wishes' : 'money';
-  const hero = view.name === 'area' || view.name === 'reserve' || view.name === 'debts' || view.name === 'stats' || view.name === 'settings';
+  const hero = view.name === 'area' || view.name === 'reserve' || view.name === 'debts' || view.name === 'payroll' || view.name === 'stats' || view.name === 'settings';
   const areaForCapture = view.name === 'area' ? view.id : null;
 
   return (
@@ -127,6 +128,7 @@ function Shell() {
           {view.name === 'money' && <Money />}
           {view.name === 'reserve' && <Reserve />}
           {view.name === 'debts' && <Debts />}
+          {view.name === 'payroll' && <PayrollScreen />}
           {view.name === 'stats' && <Stats />}
           {view.name === 'wishes' && <Wishes />}
           {view.name === 'settings' && <Settings />}

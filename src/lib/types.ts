@@ -47,9 +47,7 @@ export type Settings = {
   /** Долги и кредиты с графиком погашения. */
   debts?: import('./debts').Debt[];
   /** План месяца с адвент-календарём («Новогодний декабрь»). */
-  monthPlan?: import('./monthPlan').MonthPlan;
   /** Показывать план месяца со звёздочками (выключен). */
-  monthPlanOn?: boolean;
   /** Премии и другие крупные выплаты со своим распределением. */
   bonuses?: import('./bonus').Bonus[];
 };

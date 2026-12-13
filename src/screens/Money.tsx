@@ -161,7 +161,7 @@ function NowTab() {
           <span>Доходы периода</span><b>{money(s.income)} {showIncome || waiting ? '▴' : '▾'}</b>
         </button>
         {(showIncome || waiting) && <>
-          {!store.settings.payroll?.oklad && <button type="button" className="alert ok" style={{ border: 0, textAlign: 'left', margin: '6px 0' }} onClick={() => go({ name: 'settings' })}>Заполни оклад и отпуска в Настройках → «Зарплата и отпуска» — аванс, зарплата и отпускные будут считаться сами ›</button>}
+          {!store.settings.payroll?.oklad && <button type="button" className="alert ok" style={{ border: 0, textAlign: 'left', margin: '6px 0' }} onClick={() => go({ name: 'payroll' })}>Заполни оклад и отпуска в «Зарплата и отпуска» — аванс, зарплата и отпускные будут считаться сами ›</button>}
           <div className={'payrow' + (s.received ? ' on' : '')} style={{ ['--d-blue' as string]: 'var(--ok)' }}>
             <button type="button" className="cb" aria-label={`${PAY[p.key].name} пришёл`} onClick={() => setPayout(true)}>{s.received ? CHECK : null}</button>
             <button type="button" className="nm" onClick={() => setPayout(true)}>{PAY[p.key].name}<small>{s.received ? 'пришёл' : `ожидается ${dayLabel(po.date)}`}{po.source === 'forecast' ? ' · по расчёту' : po.source === 'fixed' ? ' · сумма введена' : ''}</small></button>
@@ -247,6 +247,7 @@ function PlanTab() {
   const [bulk, setBulk] = useState(false);
   const [sync, setSync] = useState(false);
   const [newBonus, setNewBonus] = useState(false);
+  const [menu, setMenu] = useState(false);
   const bonuses = [...(store.settings.bonuses || [])].sort((a, b) => a.date.localeCompare(b.date));
   const [sheet, setSheet] = useState<{ p: Period; what: 'payout' | 'new' | PlanRow } | null>(null);
   const [income, setIncome] = useState<Partial<Income> | null>(null);
@@ -269,11 +270,21 @@ function PlanTab() {
         <small>остаток, график погашения, платежи в план ›</small>
       </button>
       <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={() => setBack(back + 1)}>‹ {back ? 'Ещё раньше' : 'Показать текущую и прошлые выплаты'}</button>
-      <div className="row">
-        <button type="button" className="btn" onClick={() => setBulk(true)}>＋ Платежи списком</button>
-        <button type="button" className="btn" onClick={() => setSync(true)}>Как в текущем месяце — дальше</button>
-        <button type="button" className="btn" onClick={() => setNewBonus(true)}>🎁 ＋ Премия</button>
-      </div>
+      <button type="button" className="resv" onClick={() => go({ name: 'payroll' })}>
+        <small>Зарплата и отпуска</small>
+        <b>{store.settings.payroll?.oklad ? `оклад ${money(store.settings.payroll.oklad)}` : 'не заполнено'}</b>
+        <small>из чего считаются выплаты, график отпусков ›</small>
+      </button>
+      <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => setMenu(true)}>＋ Добавить в план…</button>
+      {menu && (
+        <Sheet open onClose={() => setMenu(false)}>
+          <h3>Добавить в план</h3>
+          <button type="button" className="sprow" onClick={() => { setMenu(false); setNewBonus(true); }}><span className="ic">🎁</span><span>Премия<small>придёт отдельно — распределить по платежам, долгам, резерву</small></span><span className="sm">›</span></button>
+          <button type="button" className="sprow" onClick={() => { setMenu(false); setBulk(true); }}><span className="ic">≡</span><span>Платежи списком<small>много разовых платежей разом: «месяц; название; сумма»</small></span><span className="sm">›</span></button>
+          <button type="button" className="sprow" onClick={() => { setMenu(false); setSync(true); }}><span className="ic">⇉</span><span>Как в текущем месяце — дальше<small>выровнять следующие месяцы по текущему</small></span><span className="sm">›</span></button>
+          <span className="mini">Один платёж — «+ платёж» внутри нужной выплаты ниже.</span>
+        </Sheet>
+      )}
       {/* Премии — между выплатами, в свой день; давние полностью распределённые не показываем. */}
       {bonuses.filter((b) => b.date < bounds(periods[0]).start && (b.rows.some((r) => !r.paid) || !b.got)).map((b) => <BonusCard key={b.id} b={b} />)}
       {periods.map((q) => <div key={q.ym + q.key} style={{ display: 'contents' }}>
@@ -525,8 +536,8 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
         <button className="btn primary" type="button" disabled={!ok || busy} onClick={save}>{busy ? 'Сохраняю…' : 'Сохранить'}</button>
         <span style={{ flex: 1 }} />
         {row && <button className="btn" type="button" onClick={async () => { await moveRow(store, p, row, forward && !once && !row.debt); onClose(); }}>{p.key === 'avans' ? 'Платить с зарплаты' : 'Платить с аванса'}</button>}
-        {row && !row.paid && !once && <button className="btn" type="button" onClick={async () => { await deleteRow(store, p, row, false); onClose(); }}>Не платить в этот раз</button>}
-        {row && <button className="btn ghost danger" type="button" onClick={async () => { await deleteRow(store, p, row, forward && !once); onClose(); }}>{forward && !once ? 'Удалить совсем' : 'Удалить'}</button>}
+        {/* Одна кнопка: с галочкой «И в следующих месяцах» — удалить совсем, без неё — только в этот раз. */}
+        {row && <button className="btn ghost danger" type="button" onClick={async () => { await deleteRow(store, p, row, forward && !once && !row.debt); onClose(); }}>{once || row.debt ? 'Удалить' : forward ? 'Удалить совсем' : 'Убрать только в этот раз'}</button>}
       </div>
     </Sheet>
   );
@@ -741,30 +752,3 @@ export function Stats({ embedded = false }: { embedded?: boolean }) {
 }
 
 /** Настройки → «Постоянные платежи»: правка суммы и названия сразу на все месяцы, начиная со следующего. */
-export function RecurringCard() {
-  const store = useStore();
-  const ym = ymShift(periodOf(todayIso()).ym, 1);
-  const m = monthOrNew(store, ym);
-  const [edit, setEdit] = useState<{ key: PayKey; row: PlanRow | null } | null>(null);
-  return (
-    <div className="card">
-      <div className="card-t">Постоянные платежи</div>
-      <span className="mini">Поменялась сумма (например, страховка) — поправь здесь: изменится с {MON[Number(ym.slice(5)) - 1]} и во всех следующих месяцах. Текущий месяц правится в «Деньгах».</span>
-      {(['avans', 'zp'] as PayKey[]).map((k) => {
-        const rows = (m.plan[k] || []).filter((r) => !r.once);
-        return (
-          <div key={k}>
-            <div className="bh" style={{ paddingTop: 8 }}><h4>С выплаты «{PAY[k].name}»</h4><span>{money(rows.reduce((a, r) => a + r.sum, 0))}</span></div>
-            {rows.map((r) => (
-              <button key={r.id} type="button" className="sprow" onClick={() => setEdit({ key: k, row: r })}>
-                <span className="ic">{abbr(r.cat)}</span><span>{r.name}<small>{r.cat}</small></span><span className="sm">{money(r.sum)}</span>
-              </button>
-            ))}
-            <button className="btn ghost" type="button" style={{ paddingInline: 0 }} onClick={() => setEdit({ key: k, row: null })}>+ платёж</button>
-          </div>
-        );
-      })}
-      {edit && <RowSheet key={edit.row?.id ?? 'new' + edit.key} p={{ ym, key: edit.key }} row={edit.row} note={`с ${MON[Number(ym.slice(5)) - 1]} и дальше`} onClose={() => setEdit(null)} />}
-    </div>
-  );
-}

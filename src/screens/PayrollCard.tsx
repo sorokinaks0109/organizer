@@ -1,11 +1,12 @@
 // Настройки зарплаты: из чего считаются аванс, расчёт за месяц и отпускные. Цифры — из расчётного листка.
 import { useState } from 'react';
+import { useApp } from '../lib/context';
 import { useStore } from '../lib/store';
 import { absDate, money, todayIso, ymTitle } from '../lib/dates';
 import { periodOf, nextPeriod } from '../lib/money';
 import { payoutFor } from '../lib/moneyActions';
 import { DEFAULT_PAYROLL, payrollReady, vacationPayments, type Payroll, type Vacation } from '../lib/payroll';
-import { Sheet, useToast } from '../components/ui';
+import { Hero, Sheet, useToast } from '../components/ui';
 import { imageForAi } from '../lib/actions';
 import { callFn } from '../lib/supabase';
 import { fileFromZip, NeedPassword, pdfText } from '../lib/fileText';
@@ -169,5 +170,23 @@ function VacationSheet({ payroll, onClose, onApply }: { payroll: Payroll; onClos
         <button className="btn ghost" type="button" onClick={onClose}>Отмена</button>
       </div>
     </Sheet>
+  );
+}
+
+/** «Деньги → Зарплата и отпуска»: всё, из чего считаются выплаты, и лимит на Вайлдберриз. */
+export function PayrollScreen() {
+  const store = useStore();
+  const { go } = useApp();
+  return (
+    <>
+      <Hero color="green" title="Зарплата и отпуска" onBack={() => go({ name: 'money' })} />
+      <PayrollCard />
+      <div className="card">
+        <div className="card-t">Лимит на Вайлдберриз</div>
+        <label className="lbl" style={{ flex: 'none' }}>В месяц, ₽
+          <input className="field" type="number" inputMode="numeric" defaultValue={store.settings.wbLimit ?? 12000} onBlur={(e) => store.saveSettings({ wbLimit: Number(e.target.value) || 0 })} />
+        </label>
+      </div>
+    </>
   );
 }
