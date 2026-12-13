@@ -1,4 +1,5 @@
 // Большая кнопка «+»: надиктовать что угодно, нейросеть разложит по сферам и проектам, в календарь — что нужно.
+import { FILE_ACCEPT, useFileText } from '../components/FileText';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../lib/store';
 import { useApp } from '../lib/context';
@@ -61,6 +62,8 @@ export function Capture({ open, onClose, preferArea }: { open: boolean; onClose:
 
   const close = () => { dict.stop(); clearDraft(); setBoth(''); setItems(null); setErr(null); setImage(null); onClose(); };
 
+  // PDF и архив — текстом в поле записи (и сразу разбор); фото — нейросети как картинка.
+  const file = useFileText((t) => { const all = (textRef.current ? textRef.current.trimEnd() + '\n' : '') + t.trim(); setBoth(all); parse(all); }, (f) => pick(f));
   const pick = async (f: File | undefined) => {
     if (!f) return;
     setErr(null); setItems(null);
@@ -130,7 +133,7 @@ export function Capture({ open, onClose, preferArea }: { open: boolean; onClose:
       )}
       <textarea className="field" rows={keyboard ? 4 : 3} autoFocus={keyboard && !items} value={text} onChange={(e) => setBoth(e.target.value)} placeholder={keyboard ? 'Здесь появится текст. Можно и напечатать.' : 'Или напиши здесь'} />
       {(dict.interim || dict.busy) && <div className="interim">{dict.busy ? 'Распознаю…' : dict.interim}</div>}
-      <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
+      <input ref={fileRef} type="file" accept={FILE_ACCEPT} hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) { setErr(null); setItems(null); file.read(f); } e.target.value = ''; }} />
       {image && (
         <div className="row" style={{ alignItems: 'center' }}>
           <img src={image.preview} alt="Фото для разбора" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 10 }} />
@@ -141,10 +144,11 @@ export function Capture({ open, onClose, preferArea }: { open: boolean; onClose:
       {!items && (
         <div className="row">
           <button className="btn primary" type="button" disabled={busy || (!text.trim() && !image)} onClick={() => parse()}>{busy ? 'Разбираю…' : 'Разобрать'}</button>
-          <button className="btn" type="button" disabled={busy} onClick={() => fileRef.current?.click()}>📷 Фото или скрин</button>
+          <button className="btn" type="button" disabled={busy} onClick={() => fileRef.current?.click()}>📎 Фото, скрин или PDF</button>
           {text && <button className="btn ghost" type="button" onClick={() => setBoth('')}>Очистить</button>}
         </div>
       )}
+      {file.ui}
       {err && <p className="err">{err}</p>}
       {items && (
         <>

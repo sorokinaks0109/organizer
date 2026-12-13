@@ -7,9 +7,7 @@ import { periodOf, nextPeriod } from '../lib/money';
 import { payoutFor } from '../lib/moneyActions';
 import { DEFAULT_PAYROLL, payrollReady, vacationPayments, type Payroll, type Vacation } from '../lib/payroll';
 import { Hero, Sheet, useToast } from '../components/ui';
-import { imageForAi } from '../lib/actions';
-import { callFn } from '../lib/supabase';
-import { fileFromZip, NeedPassword, pdfText } from '../lib/fileText';
+import { FileButton, useFileText } from '../components/FileText';
 import { calendarDays, mergeVacations, parseVacationSchedule, payrollChanges, vacationPaysFor } from '../lib/vacationSchedule';
 
 export function PayrollCard() {
@@ -84,9 +82,6 @@ function VacationSheet({ payroll, onClose, onApply }: { payroll: Payroll; onClos
   const store = useStore();
   const toast = useToast();
   const [text, setText] = useState('');
-  const [state, setState] = useState('');
-  const [zip, setZip] = useState<File | null>(null);
-  const [pass, setPass] = useState('');
   const [busy, setBusy] = useState(false);
   const { year, vacations } = parseVacationSchedule(text, todayIso());
   const before = payroll.vacations.filter((v) => v.start && v.end);
@@ -95,30 +90,7 @@ function VacationSheet({ payroll, onClose, onApply }: { payroll: Payroll; onClos
   const pays = vacations.length ? vacationPaysFor(payroll, vacations) : [];
   const total = vacations.reduce((a, v) => a + calendarDays(v), 0);
 
-  const read = async (f: File, password?: string) => {
-    try {
-      if (/\.zip$/i.test(f.name) || f.type.includes('zip')) {
-        setState('Открываю архив…');
-        let inner: File;
-        try { inner = await fileFromZip(f, password); } catch (e) {
-          if (e instanceof NeedPassword) { setZip(f); setState(password ? 'Пароль не подошёл — проверь и нажми «Открыть».' : 'Архив под паролем — впиши пароль.'); return; }
-          throw e;
-        }
-        setZip(null);
-        return read(inner);
-      }
-      if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
-        setState('Читаю PDF…');
-        const t = await pdfText(await f.arrayBuffer());
-        if (t.trim()) { setText(t); setState(''); return; }
-        setState('В PDF нет текста (это скан) — сфотографируй или сделай скрин страницы и загрузи картинку.'); return;
-      }
-      setState('Читаю график с картинки…');
-      const img = await imageForAi(f);
-      const res = await callFn<{ text: string }>('assistant', { mode: 'ocr', text: '', image: { data: img.data, mime: img.mime } });
-      setText(res.text || ''); setState(res.text ? '' : 'На картинке не нашлось текста.');
-    } catch (e) { setState((e as Error).message); }
-  };
+  const file = useFileText(setText);
 
   const apply = async () => {
     setBusy(true);
@@ -134,15 +106,9 @@ function VacationSheet({ payroll, onClose, onApply }: { payroll: Payroll; onClos
     <Sheet open onClose={onClose}>
       <h3>График отпусков</h3>
       <span className="mini">PDF из почты, архив (можно с паролем), скрин или фото — или вставь даты строками «24.02 - 26.02». Отпуска этого года заменятся новыми, аванс, зарплата и отпускные пересчитаются.</span>
-      <label className="btn" style={{ alignSelf: 'flex-start' }}>📄 Выбрать файл<input type="file" accept=".pdf,.zip,application/pdf,application/zip,image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) read(f); e.target.value = ''; }} /></label>
-      {zip && (
-        <div className="row">
-          <input className="field" type="password" autoComplete="off" placeholder="Пароль архива" value={pass} onChange={(e) => setPass(e.target.value)} />
-          <button className="btn" type="button" disabled={!pass} onClick={() => read(zip, pass)}>Открыть</button>
-        </div>
-      )}
-      {state && <span className="msg">{state}</span>}
-      {(text || !zip) && <textarea className="field" rows={4} value={text} placeholder={'24.02 - 26.02\n05.04 - 18.04'} onChange={(e) => setText(e.target.value)} />}
+      <FileButton read={file.read} />
+      {file.ui}
+      <textarea className="field" rows={4} value={text} placeholder={'24.02 - 26.02\n05.04 - 18.04'} onChange={(e) => setText(e.target.value)} />
       {vacations.length > 0 && (
         <div className="cats">
           <span className="lbl-t">Отпуска на {year}: {total} {plural(total, 'день', 'дня', 'дней')}</span>

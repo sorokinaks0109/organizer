@@ -6,8 +6,7 @@ import { money, todayIso, ymShift, ymTitle } from '../lib/dates';
 import { PAY, type PayKey } from '../lib/money';
 import { applyBankSchedule, findPayoff, payOffDebt, undoPayoff, deleteDebt, saveDebt, schedule, scheduleStart, setDebtAmount, type Debt } from '../lib/debts';
 import { parseBankSchedule, usualPayment } from '../lib/bankSchedule';
-import { imageForAi } from '../lib/actions';
-import { callFn } from '../lib/supabase';
+import { FileButton, useFileText } from '../components/FileText';
 import { Hero, Sheet, useToast } from '../components/ui';
 
 const monthYear = (ym: string) => ymTitle(ym).toLowerCase();
@@ -107,20 +106,11 @@ function BankSheet({ debt, onClose }: { debt: Debt; onClose: () => void }) {
   const store = useStore();
   const toast = useToast();
   const [text, setText] = useState('');
-  const [state, setState] = useState('');
   const [busy, setBusy] = useState(false);
   const rows = parseBankSchedule(text, todayIso());
   const payment = usualPayment(rows);
   const total = rows.reduce((a, r) => a + r.sum, 0);
-  const photo = async (f?: File) => {
-    if (!f) return;
-    setState('Читаю график с картинки…');
-    try {
-      const img = await imageForAi(f);
-      const res = await callFn<{ text: string }>('assistant', { mode: 'ocr', text: '', image: { data: img.data, mime: img.mime } });
-      setText(res.text || ''); setState(res.text ? '' : 'На картинке не нашлось текста.');
-    } catch (e) { setState((e as Error).message); }
-  };
+  const file = useFileText(setText);
   const apply = async () => {
     setBusy(true);
     await applyBankSchedule(store, debt, rows, payment);
@@ -129,9 +119,9 @@ function BankSheet({ debt, onClose }: { debt: Debt; onClose: () => void }) {
   return (
     <Sheet open onClose={onClose}>
       <h3>{debt.name}: график из банка</h3>
-      <span className="mini">Скрин страницы «Ваши платежи» из приложения банка — или вставь список строками «16.12.2026 9560,77». Проверь месяцы и суммы ниже; текст можно поправить.</span>
-      <label className="btn" style={{ alignSelf: 'flex-start' }}>📷 Скрин графика<input type="file" accept="image/*" hidden onChange={(e) => photo(e.target.files?.[0])} /></label>
-      {state && <span className="msg">{state}</span>}
+      <span className="mini">Скрин страницы «Ваши платежи» из приложения банка, PDF графика из банка — или вставь список строками «16.12.2026 9560,77». Проверь месяцы и суммы ниже; текст можно поправить.</span>
+      <FileButton read={file.read} />
+      {file.ui}
       <textarea className="field" rows={5} value={text} placeholder={'16.12.2026 9560,77\n16.01.2027 12552'} onChange={(e) => setText(e.target.value)} />
       {rows.length > 0 && (
         <div className="cats">
