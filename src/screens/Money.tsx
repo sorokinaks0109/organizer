@@ -4,9 +4,9 @@ import { useStore } from '../lib/store';
 import { useApp } from '../lib/context';
 import { addDays, cap1, iso, MON, MON_N, MON_SHORT, money, parseIso, plural, todayIso, WD, ymShift, ymTitle } from '../lib/dates';
 import { bounds, nextPeriod, PAY, periodOf, prevPeriod, reserveState, rowCost, samePeriod, SAVING_CATS, TRANSFER, type PayKey, type Period } from '../lib/money';
-import { vacationPayments } from '../lib/payroll';
 import { syncPreview } from '../lib/planSync';
 import { BonusCard, BonusSheet } from './Bonus';
+import { expectedIncomes } from '../lib/bonus';
 import { addIncome, confirmPayout, deleteExpense, deleteIncome, addBulkRows, deleteRow, monthOrNew, undoTransfer, moveRow, payoutFor, payRow, reserveIn, reserveOut, resetExpected, saveRow, saveRowForward, setExpected, syncForward, summaryFor, unconfirmPayout, unpayRow } from '../lib/moneyActions';
 import { payYmOf, setDebtAmount } from '../lib/debts';
 import { parseBulk } from '../lib/bulk';
@@ -51,15 +51,6 @@ export function Money() {
   );
 }
 
-/** Ожидаемые отпускные в промежутке, пока не отмечено, что они пришли. */
-function useExpectedVacations(start: string, end: string) {
-  const store = useStore();
-  const pr = store.settings.payroll;
-  if (!pr) return [];
-  return vacationPayments(pr).filter((v) => v.date >= start && v.date <= end
-    && !store.incomes.some((i) => i.source === 'Отпускные' && Math.abs(parseIso(i.got_on).getTime() - parseIso(v.date).getTime()) <= 10 * 864e5));
-}
-
 function NowTab() {
   const store = useStore();
   const { go } = useApp();
@@ -92,14 +83,15 @@ function NowTab() {
 
   const inRange = (d: string) => d >= s.start && d <= s.end;
   const incomes = store.incomes.filter((i) => inRange(i.got_on) && !i.plan_ref);
-  const vacs = useExpectedVacations(s.start, s.end);
+  // Премии и отпускные этого периода — карточкой «Поступление» (пришло? куда направить).
+  const extras = expectedIncomes(store).filter((b) => inRange(b.date) && (!b.got || b.rows.some((r) => !r.paid)));
   const spends = store.expenses.filter((e) => inRange(e.spent_on) && e.kind !== 'payment').sort((a, b) => (b.spent_on + b.created_at).localeCompare(a.spent_on + a.created_at));
   const shown = allSpends ? spends : spends.slice(0, 8);
   const byDay: [string, Expense[]][] = [];
   for (const e of shown) { const last = byDay[byDay.length - 1]; if (last && last[0] === e.spent_on) last[1].push(e); else byDay.push([e.spent_on, [e]]); }
   const open = s.rows.filter((r) => !r.paid), done = s.rows.filter((r) => r.paid);
   const w = (v: number) => `${Math.max(0, (v / Math.max(s.income, s.planned + s.spent + s.saved, 1)) * 100).toFixed(2)}%`;
-  const waiting = !s.received || vacs.length > 0;
+  const waiting = !s.received;
 
   return (
     <>
@@ -167,13 +159,6 @@ function NowTab() {
             <button type="button" className="nm" onClick={() => setPayout(true)}>{PAY[p.key].name}<small>{s.received ? 'пришёл' : `ожидается ${dayLabel(po.date)}`}{po.source === 'forecast' ? ' · по расчёту' : po.source === 'fixed' ? ' · сумма введена' : ''}</small></button>
             <span className="sm" style={{ color: s.received ? 'var(--ok)' : undefined }}>{money(s.expected)}</span>
           </div>
-          {vacs.map((v) => (
-            <button key={v.date} type="button" className="sprow inc" style={{ opacity: 0.85 }} onClick={() => setIncome({ what: 'Отпускные', source: 'Отпускные', amount: Math.round(v.amount), got_on: v.date, target: 'reserve' })}>
-              <span className="ic">○</span>
-              <span>Отпускные<small>ожидаются {dayLabel(v.date)} · нажми, когда придут</small></span>
-              <span className="sm" style={{ color: 'var(--muted)' }}>≈{money(v.amount)}</span>
-            </button>
-          ))}
           {incomes.map((i) => (
             <button key={i.id} type="button" className="sprow inc" onClick={() => setIncome(i)}>
               <span className="ic">+</span>
@@ -184,6 +169,7 @@ function NowTab() {
           <button className="btn ghost" type="button" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={() => setIncome('new')}>+ доход</button>
         </>}
       </div>
+      {extras.map((b) => <BonusCard key={b.id} b={b} />)}
 
       {check !== null && (
         <Sheet open onClose={() => setCheck(null)}>
@@ -248,7 +234,7 @@ function PlanTab() {
   const [sync, setSync] = useState(false);
   const [newBonus, setNewBonus] = useState(false);
   const [menu, setMenu] = useState(false);
-  const bonuses = [...(store.settings.bonuses || [])].sort((a, b) => a.date.localeCompare(b.date));
+  const bonuses = expectedIncomes(store);
   const [sheet, setSheet] = useState<{ p: Period; what: 'payout' | 'new' | PlanRow } | null>(null);
   const [income, setIncome] = useState<Partial<Income> | null>(null);
   const reserve = reserveState(store.money_months, store.incomes);
@@ -279,7 +265,7 @@ function PlanTab() {
       {menu && (
         <Sheet open onClose={() => setMenu(false)}>
           <h3>Добавить в план</h3>
-          <button type="button" className="sprow" onClick={() => { setMenu(false); setNewBonus(true); }}><span className="ic">🎁</span><span>Премия<small>придёт отдельно — распределить по платежам, долгам, резерву</small></span><span className="sm">›</span></button>
+          <button type="button" className="sprow" onClick={() => { setMenu(false); setNewBonus(true); }}><span className="ic">🎁</span><span>Премия или другое поступление<small>придёт отдельно — распределить по платежам, долгам, резерву. Отпускные появляются сами из графика отпусков</small></span><span className="sm">›</span></button>
           <button type="button" className="sprow" onClick={() => { setMenu(false); setBulk(true); }}><span className="ic">≡</span><span>Платежи списком<small>много разовых платежей разом: «месяц; название; сумма»</small></span><span className="sm">›</span></button>
           <button type="button" className="sprow" onClick={() => { setMenu(false); setSync(true); }}><span className="ic">⇉</span><span>Как в текущем месяце — дальше<small>выровнять следующие месяцы по текущему</small></span><span className="sm">›</span></button>
           <span className="mini">Один платёж — «+ платёж» внутри нужной выплаты ниже.</span>
@@ -288,7 +274,7 @@ function PlanTab() {
       {/* Премии — между выплатами, в свой день; давние полностью распределённые не показываем. */}
       {bonuses.filter((b) => b.date < bounds(periods[0]).start && (b.rows.some((r) => !r.paid) || !b.got)).map((b) => <BonusCard key={b.id} b={b} />)}
       {periods.map((q) => <div key={q.ym + q.key} style={{ display: 'contents' }}>
-        <PlanCard q={q} onSheet={(what) => setSheet({ p: q, what })} onVacation={setIncome} />
+        <PlanCard q={q} onSheet={(what) => setSheet({ p: q, what })} />
         {bonuses.filter((b) => b.date >= bounds(q).start && b.date <= bounds(q).end).map((b) => <BonusCard key={b.id} b={b} />)}
       </div>)}
       <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={() => setAhead(ahead + 6)}>Показать дальше ›</button>
@@ -346,12 +332,11 @@ function BulkSheet({ onClose }: { onClose: () => void }) {
   );
 }
 
-function PlanCard({ q, onSheet, onVacation }: { q: Period; onSheet: (what: 'payout' | 'new' | PlanRow) => void; onVacation: (x: Partial<Income>) => void }) {
+function PlanCard({ q, onSheet }: { q: Period; onSheet: (what: 'payout' | 'new' | PlanRow) => void }) {
   const store = useStore();
   const today = todayIso();
   const s = summaryFor(store, q, today);
   const po = payoutFor(store, q);
-  const vacs = useExpectedVacations(s.start, s.end);
   const isNow = samePeriod(q, periodOf(today)), past = s.end < today;
   const [open, setOpen] = useState(isNow);
   const unpaid = s.rows.filter((r) => !r.paid);
@@ -361,13 +346,6 @@ function PlanCard({ q, onSheet, onVacation }: { q: Period; onSheet: (what: 'payo
         <h4>{PAY[q.key].name} {short(po.date)}{isNow ? ' · сейчас' : ''}</h4>
         <button type="button" onClick={() => onSheet('payout')} style={{ textDecoration: 'none', color: s.received ? 'var(--ok)' : 'var(--ink)', fontWeight: 600 }}>{s.received ? '' : '≈'}+{money(s.expected)}</button>
       </div>
-      {vacs.map((v) => (
-        <button key={v.date} type="button" className="sprow inc" style={{ opacity: 0.85 }} onClick={() => onVacation({ what: 'Отпускные', source: 'Отпускные', amount: Math.round(v.amount), got_on: v.date, target: 'reserve' })}>
-          <span className="ic">○</span>
-          <span>Отпускные {short(v.date)}<small>{v.days} {plural(v.days, 'день', 'дня', 'дней')} отпуска · идут в резерв</small></span>
-          <span className="sm" style={{ color: 'var(--muted)' }}>≈+{money(v.amount)}</span>
-        </button>
-      ))}
       <button type="button" className="paidtoggle" style={{ marginTop: 0 }} aria-expanded={open} onClick={() => setOpen(!open)}>
         <span>Платежи{unpaid.length < s.rows.length ? ` · оплачено ${s.rows.length - unpaid.length} из ${s.rows.length}` : ` · ${s.rows.length}`}</span>
         <b>{money(s.planned)}{s.fromReserve ? ` + из резерва ${money(s.fromReserve)}` : ''} {open ? '▴' : '▾'}</b>

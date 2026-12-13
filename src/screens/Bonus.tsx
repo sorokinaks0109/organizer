@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { useStore } from '../lib/store';
 import { MON_SHORT, money, parseIso, todayIso } from '../lib/dates';
-import { bonusSummary, confirmBonus, deleteBonus, deleteBonusRow, payBonusRow, saveBonus, saveBonusRow, TO_LIVE, TO_RESERVE, unconfirmBonus, unpayBonusRow, type Bonus } from '../lib/bonus';
+import { bonusSummary, isVacation, confirmBonus, deleteBonus, deleteBonusRow, payBonusRow, saveBonus, saveBonusRow, TO_LIVE, TO_RESERVE, unconfirmBonus, unpayBonusRow, type Bonus } from '../lib/bonus';
 import type { PlanRow } from '../lib/types';
 import { CHECK, Sheet, useToast } from '../components/ui';
 import { usePlanCats } from './Money';
@@ -26,10 +26,10 @@ export function BonusCard({ b }: { b: Bonus }) {
   return (
     <div className="block bonus">
       <div className="bh">
-        <h4>🎁 {b.name} {short(b.date)}</h4>
+        <h4>{isVacation(b) ? '🏖' : '🎁'} {b.name} {short(b.date)}</h4>
         <button type="button" onClick={() => setEdit(true)} style={{ textDecoration: 'none', color: b.got ? 'var(--ok)' : 'var(--ink)', fontWeight: 600 }}>{b.got ? '' : '≈'}+{money(b.amount)}</button>
       </div>
-      {!b.got && b.date <= todayIso() && <button className="pill" type="button" onClick={() => setEdit(true)}>Пришла? Подтвердить сумму</button>}
+      {!b.got && b.date <= todayIso() && <button className="pill" type="button" onClick={() => setEdit(true)}>Пришло? Подтвердить сумму</button>}
       <button type="button" className="paidtoggle" style={{ marginTop: 0 }} aria-expanded={open} onClick={() => setOpen(!open)}>
         <span>Распределение{b.rows.length ? ` · сделано ${b.rows.filter((r) => r.paid).length} из ${b.rows.length}` : ''}</span>
         <b>{money(s.planned)} {open ? '▴' : '▾'}</b>
@@ -67,8 +67,8 @@ export function BonusSheet({ b, onClose }: { b: Bonus | null; onClose: () => voi
   const run = async (f: () => Promise<void>, msg: string) => { setBusy(true); await f(); setBusy(false); toast(msg); onClose(); };
   return (
     <Sheet open onClose={onClose}>
-      <h3>{b ? b.name : 'Новая премия'}</h3>
-      <span className="mini">Своя карточка в «Плане»: сколько придёт и куда направить. В «можно тратить в день» попадёт только то, что отметишь «на жизнь».</span>
+      <h3>{b ? b.name : 'Новое поступление'}</h3>
+      <span className="mini">{b && isVacation(b) ? 'Отпускные из графика отпусков: сумма посчитана по среднему дневному. Даты отпуска меняются в «Зарплата и отпуска». ' : 'Премия, заказ, возврат налога — всё, что придёт сверх аванса и зарплаты. '}Своя карточка в «Плане»: сколько придёт и куда направить. В «можно тратить в день» попадёт только то, что отметишь «на жизнь».</span>
       <label className="lbl" style={{ flex: 'none' }}>Название<input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Премия за год, аванс" /></label>
       <div className="row">
         <label className="lbl">Когда<input className="field" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
@@ -76,9 +76,9 @@ export function BonusSheet({ b, onClose }: { b: Bonus | null; onClose: () => voi
       </div>
       <div className="row">
         <button className="btn primary" type="button" disabled={!ok || busy} onClick={() => run(() => saveBonus(store, next()), 'Сохранено')}>Сохранить</button>
-        {b && !b.got && <button className="btn" type="button" disabled={!ok || busy} onClick={() => run(() => confirmBonus(store, next(), num(sum)), `${name}: ${money(num(sum))} — в доходах`)}>Пришла</button>}
-        {b?.got && <button className="btn ghost" type="button" disabled={busy} onClick={() => run(() => unconfirmBonus(store, b), 'Отметка снята')}>Не пришла</button>}
-        {b && <button className="btn ghost danger" type="button" disabled={busy} onClick={() => run(() => deleteBonus(store, b), 'Премия удалена')}>Удалить</button>}
+        {b && !b.got && <button className="btn" type="button" disabled={!ok || busy} onClick={() => run(() => confirmBonus(store, next(), num(sum)), `${name}: ${money(num(sum))} — в доходах`)}>Пришло</button>}
+        {b?.got && <button className="btn ghost" type="button" disabled={busy} onClick={() => run(() => unconfirmBonus(store, b), 'Отметка снята')}>Не пришло</button>}
+        {b && !isVacation(b) && <button className="btn ghost danger" type="button" disabled={busy} onClick={() => run(() => deleteBonus(store, b), 'Удалено')}>Удалить</button>}
       </div>
     </Sheet>
   );

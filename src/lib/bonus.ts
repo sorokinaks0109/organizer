@@ -1,4 +1,5 @@
-// Премии и другие крупные выплаты: своя карточка в «Плане» — сколько ждём, пришла ли, и как распределить.
+// Поступления сверх аванса и зарплаты — премии и отпускные: своя карточка в «Плане» — сколько ждём, пришло ли, и как распределить.
+// Отпускные появляются сами из графика отпусков (сначала всё «в резерв», как раньше) — их можно распределить так же, как премию.
 // Деньги премии — отдельный котёл: в «можно тратить в день» попадает только то, что отдано «на жизнь».
 // Строка распределения:
 //  • обычный платёж (категория) — при оплате расход;
@@ -6,13 +7,15 @@
 //  • «На жизнь» — при отметке добавляется к деньгам текущего периода;
 //  • debt — погасить долг полностью: долг закрывается, будущие платежи по нему исчезают.
 import type { useStore } from './store';
-import { todayIso } from './dates';
+import { parseIso, todayIso } from './dates';
+import { vacationPayments } from './payroll';
 import { TRANSFER } from './money';
 import { debtOnPay, debtOnUnpay, unpaidRow } from './debts';
 import type { PlanRow } from './types';
 
 type Store = ReturnType<typeof useStore>;
-export type Bonus = { id: string; name: string; date: string; amount: number; got?: boolean; rows: PlanRow[] };
+export type Bonus = { id: string; name: string; date: string; amount: number; got?: boolean; rows: PlanRow[]; kind?: 'bonus' | 'vacation'; vacStart?: string };
+export const isVacation = (b: Bonus) => b.kind === 'vacation';
 export const TO_RESERVE = 'Резерв';
 export const TO_LIVE = 'На жизнь';
 
@@ -42,7 +45,7 @@ export async function deleteBonus(store: Store, b: Bonus) {
 
 /** Премия пришла: сумма по факту — в доходы (источник «Премия»). */
 export async function confirmBonus(store: Store, b: Bonus, amount: number) {
-  if (!b.got) await store.insert('incomes', { what: b.name, amount, source: 'Премия', got_on: todayIso(), target: 'live', plan_ref: ref(b) });
+  if (!b.got) await store.insert('incomes', { what: b.name, amount, source: isVacation(b) ? 'Отпускные' : 'Премия', got_on: todayIso(), target: 'live', plan_ref: ref(b) });
   await saveBonus(store, { ...b, amount, got: true });
 }
 
@@ -82,4 +85,24 @@ export async function unpayBonusRow(store: Store, b: Bonus, row: PlanRow, save =
   // Погашение снято — долг возвращается с прежним остатком.
   if (row.debt) await debtOnUnpay(store, { ...row, payoff: true });
   if (save) await saveBonusRow(store, b, unpaidRow(row));
+}
+
+const dm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+
+/** Все ожидаемые поступления: сохранённые премии и отпускные + отпускные из графика, которых ещё нет в списке.
+ *  Отпускные, уже записанные обычным доходом (как раньше), второй раз не показываются. */
+export function expectedIncomes(store: Pick<Store, 'settings' | 'incomes'>): Bonus[] {
+  const saved = store.settings.bonuses || [];
+  const pr = store.settings.payroll;
+  const vacs = pr ? vacationPayments(pr) : [];
+  const starts = new Set((pr?.vacations || []).map((v) => v.start));
+  const plain = (date: string) => store.incomes.some((i) => i.source === 'Отпускные' && !i.plan_ref && Math.abs(parseIso(i.got_on).getTime() - parseIso(date).getTime()) <= 10 * 864e5);
+  // Отпуск убрали из графика, а карточку не трогали — не показываем.
+  const shown = saved.filter((b) => !isVacation(b) || b.got || b.rows.some((r) => r.paid) || starts.has(b.vacStart || ''));
+  const virtual: Bonus[] = vacs.filter((v) => !saved.some((b) => b.vacStart === v.vacation.start) && !plain(v.date)).map((v) => {
+    const amount = Math.round(v.amount);
+    return { id: `vac-${v.vacation.start}`, kind: 'vacation', vacStart: v.vacation.start, name: `Отпускные ${dm(v.vacation.start)}${v.vacation.end !== v.vacation.start ? '–' + dm(v.vacation.end) : ''}`, date: v.date, amount,
+      rows: [{ id: 'reserve', name: 'Отложить', sum: amount, cat: TO_RESERVE, paid: false }] };
+  });
+  return [...shown, ...virtual].sort((a, b) => a.date.localeCompare(b.date));
 }

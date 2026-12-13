@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { findPayoff, payOffDebt, undoPayoff } from '../src/lib/debts';
 import { payRow, unpayRow } from '../src/lib/moneyActions';
-import { confirmBonus, payBonusRow, saveBonus, TO_LIVE, TO_RESERVE, unpayBonusRow, type Bonus } from '../src/lib/bonus';
+import { expectedIncomes, confirmBonus, payBonusRow, saveBonus, TO_LIVE, TO_RESERVE, unpayBonusRow, type Bonus } from '../src/lib/bonus';
 import { reserveState, summarize } from '../src/lib/money';
 import type { Expense, Income, MoneyMonth, Settings } from '../src/lib/types';
 
@@ -95,5 +95,31 @@ describe('премия', () => {
     await unpayRow(s, { ym: '2026-12', key: 'avans' }, db.money_months[0].plan.avans![0]);
     expect(st().debts![0].balance).toBe(62739);
     expect(db.money_months[0].plan.avans![0]).toMatchObject({ paid: false, debt: 'oz' });
+  });
+
+  it('отпускные из графика — такая же карточка поступления, сначала всё в резерв', async () => {
+    const payroll = { oklad: 98000, northPct: 60, ndflPct: 13, npo: 0, hoursMonThu: 8.2, hoursFri: 7.2, avgDaily: 3000, vacations: [{ start: '2027-04-05', end: '2027-04-18' }] };
+    const { s, db, st } = fakeStore({ payroll });
+    const list = expectedIncomes({ settings: st(), incomes: db.incomes });
+    expect(list).toHaveLength(1);
+    const v = list[0];
+    expect(v).toMatchObject({ kind: 'vacation', date: '2027-04-01', name: 'Отпускные 05.04–18.04', amount: 36540 });
+    expect(v.rows).toEqual([{ id: 'reserve', name: 'Отложить', sum: 36540, cat: TO_RESERVE, paid: false }]);
+
+    await confirmBonus(s, v, 36540);
+    expect(db.incomes[0]).toMatchObject({ source: 'Отпускные', amount: 36540, target: 'live' });
+    const saved = expectedIncomes({ settings: st(), incomes: db.incomes });
+    expect(saved).toHaveLength(1); // сохранённая карточка заменила расчётную, без дубля
+    await payBonusRow(s, saved[0], saved[0].rows[0]);
+    expect(reserveState(db.money_months, db.incomes).balance).toBe(36540);
+
+    // Отпуск убрали из графика — не тронутая карточка исчезает; пришедшая остаётся.
+    expect(expectedIncomes({ settings: { ...st(), payroll: { ...payroll, vacations: [] } }, incomes: db.incomes })).toHaveLength(1);
+  });
+
+  it('отпускные, записанные раньше обычным доходом, второй раз не появляются', () => {
+    const payroll = { oklad: 98000, northPct: 60, ndflPct: 13, npo: 0, hoursMonThu: 8.2, hoursFri: 7.2, avgDaily: 3000, vacations: [{ start: '2026-08-10', end: '2026-08-23' }] };
+    const incomes = [{ id: '1', what: 'Отпускные', amount: 36000, source: 'Отпускные', got_on: '2026-08-06', target: 'reserve', created_at: '' }] as Income[];
+    expect(expectedIncomes({ settings: { payroll }, incomes })).toEqual([]);
   });
 });
