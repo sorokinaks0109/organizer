@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { findPayoff, payOffDebt, undoPayoff } from '../src/lib/debts';
 import { moveRowTo, payRow, unpayRow } from '../src/lib/moneyActions';
-import { expectedIncomes, confirmBonus, payBonusRow, saveBonus, TO_LIVE, TO_RESERVE, unpayBonusRow, type Bonus } from '../src/lib/bonus';
+import { expectedIncomes, moveRowToBonus, confirmBonus, payBonusRow, saveBonus, TO_LIVE, TO_RESERVE, unpayBonusRow, type Bonus } from '../src/lib/bonus';
 import { reserveState, summarize } from '../src/lib/money';
 import type { Expense, Income, MoneyMonth, Settings } from '../src/lib/types';
 
@@ -134,5 +134,13 @@ describe('премия', () => {
     // Та же выплата месяца — обычный перенос аванс ↔ зарплата.
     await moveRowTo(s, { ym: '2027-01', key: 'avans' }, jan.plan.avans![0], { ym: '2027-01', key: 'zp' });
     expect(db.money_months.find((m) => m.ym === '2027-01')!.plan.zp!.map((r) => r.id)).toEqual(['kv']);
+  });
+
+  it('платёж можно перенести в премию: из выплаты уходит, в карточке премии появляется строкой', async () => {
+    const kv = { id: 'kv', name: 'Квартплата', sum: 9000, cat: 'Дом', paid: false };
+    const { s, db, st } = fakeStore({ bonuses: [{ id: 'b', name: 'Доплата', date: '2026-12-29', amount: 25474, rows: [] }] }, [{ ym: '2026-12', income: {}, got: {}, plan: { avans: [kv] } }]);
+    await moveRowToBonus(s, { ym: '2026-12', key: 'avans' }, kv, st().bonuses![0]);
+    expect(db.money_months[0].plan.avans).toEqual([]);
+    expect(st().bonuses![0].rows).toEqual([{ id: 'kv-2026-12avans', name: 'Квартплата', sum: 9000, cat: 'Дом', paid: false }]);
   });
 });

@@ -35,15 +35,26 @@ describe('долги: срок платежа и выплата до него', 
     expect(planYmOf('2027-01', 'zp', 16)).toBe('2026-12');     // зарплата 13 января (расчёт за декабрь)
     expect(payYmOf('2026-12', 'avans', 16)).toBe('2027-01');
     const o = payoutOptions('2027-01', 16, (d) => d);
-    expect(o.map((x) => [x.key, x.date])).toEqual([['zp', '2027-01-13'], ['avans', '2026-12-28']]);
+    expect(o.map((x) => [x.key, x.date])).toEqual([['zp', '2027-01-13'], ['avans', '2026-12-28'], ['zp', '2026-12-13'], ['avans', '2026-11-28']]);
   });
   it('срок 5-го: зарплата 13-го позапрошлого периода, аванс 28-го прошлого месяца', async () => {
     const { planYmOf, payoutOptions } = await import('../src/lib/debts');
     expect(planYmOf('2027-01', 'zp', 5)).toBe('2026-11');      // зарплата 13 декабря
-    expect(payoutOptions('2027-01', 5, (d) => d).map((x) => x.date)).toEqual(['2026-12-28', '2026-12-13']);
+    expect(payoutOptions('2027-01', 5, (d) => d).map((x) => x.date).slice(0, 2)).toEqual(['2026-12-28', '2026-12-13']);
   });
   it('срок 30-го: аванс того же месяца', async () => {
     const { planYmOf } = await import('../src/lib/debts');
     expect(planYmOf('2027-01', 'avans', 30)).toBe('2027-01');
+  });
+});
+
+describe('долги: любая выплата до срока', () => {
+  it('lead — та же по счёту выплата до срока каждый месяц; обратный поиск месяца платежа', async () => {
+    const { planPeriodOf, payYmOfDebt, leadOf } = await import('../src/lib/debts');
+    const d = { key: 'zp' as const, dueDay: 16, lead: 2 }; // третья до срока: зарплата 13-го прошлого месяца
+    expect(planPeriodOf(d, '2027-01')).toEqual({ ym: '2026-11', key: 'zp' }); // 13 декабря
+    expect(planPeriodOf(d, '2027-02')).toEqual({ ym: '2026-12', key: 'zp' }); // 13 января
+    expect(payYmOfDebt(d, { ym: '2026-11', key: 'zp' })).toBe('2027-01');
+    expect(leadOf({ key: 'avans', dueDay: 16 }, '2027-01')).toBe(1); // старый «с аванса» = вторая до срока (28 дек)
   });
 });

@@ -1,7 +1,7 @@
 // Долги и кредиты: актуальный остаток, ежемесячный платёж, график погашения и строка в плане платежей.
 // Хранятся в настройках (settings.debts). Оплата строки в «Деньгах» уменьшает остаток сама.
 import type { useStore } from './store';
-import { bounds, periodOf, planRef, type PayKey } from './money';
+import { bounds, periodOf, planRef, prevPeriod, type PayKey, type Period } from './money';
 import { todayIso, ymShift } from './dates';
 import { monthOrNew, saveMonth } from './moneyActions';
 import type { PlanRow } from './types';
@@ -16,6 +16,7 @@ export type Debt = {
   key: PayKey;              // с какой выплаты платится
   firstYm?: string;         // месяц первого платежа (календарный, когда деньги уходят)
   dueDay?: number;          // до какого числа месяца внести платёж (по графику банка)
+  lead?: number;            // с какой выплаты: 0 — ближайшая до срока, 1 — предыдущая и т. д.
   amounts?: Record<string, number>; // свой платёж в отдельные месяцы (ключ — месяц платежа)
   inPlan?: boolean;         // вписан в предстоящие платежи
   closed?: boolean;
@@ -44,13 +45,38 @@ export function payYmOf(planYm: string, key: PayKey, dueDay?: number) {
   return dueDay === undefined || dueDay >= 13 ? ymShift(planYm, 1) : ymShift(planYm, 2);
 }
 
-/** Кнопки «с какой выплаты»: аванс и зарплата, которые приходят до срока платежа месяца payYm — ближайшая первой. */
-export function payoutOptions(payYm: string, dueDay: number | undefined, payDayOf: (nominal: string) => string) {
-  return (['avans', 'zp'] as PayKey[]).map((key) => {
-    const planYm = planYmOf(payYm, key, dueDay);
-    return { key, planYm, date: payDayOf(bounds({ ym: planYm, key }).start) };
-  }).sort((a, b) => b.date.localeCompare(a.date));
+/** Выплаты, которые приходят не позже срока платежа месяца payYm (без срока — до конца месяца), ближайшая первой. */
+export function payoutsBefore(payYm: string, dueDay: number | undefined, n = 4): Period[] {
+  const last = new Date(Number(payYm.slice(0, 4)), Number(payYm.slice(5, 7)), 0).getDate();
+  let q = periodOf(`${payYm}-${String(Math.min(dueDay ?? 31, last)).padStart(2, '0')}`);
+  const out: Period[] = [];
+  for (let i = 0; i < n; i++) { out.push(q); q = prevPeriod(q); }
+  return out;
 }
+
+/** Из какой выплаты платится платёж месяца payYm по этому долгу. */
+export function planPeriodOf(d: Pick<Debt, 'key' | 'dueDay' | 'lead'>, payYm: string): Period {
+  if (d.lead !== undefined) return payoutsBefore(payYm, d.dueDay, d.lead + 1)[d.lead];
+  return { ym: planYmOf(payYm, d.key, d.dueDay), key: d.key };
+}
+
+/** Обратно: платёж какого месяца стоит в выплате p. */
+export function payYmOfDebt(d: Pick<Debt, 'key' | 'dueDay' | 'lead'>, p: Period): string {
+  for (let i = 0; i < 4; i++) { const ym = ymShift(p.ym, i); const q = planPeriodOf(d, ym); if (q.ym === p.ym && q.key === p.key) return ym; }
+  return payYmOf(p.ym, p.key, d.dueDay);
+}
+
+/** Список «с какой выплаты» для платежа месяца payYm: выплаты до срока с датами, ближайшая первой. */
+export function payoutOptions(payYm: string, dueDay: number | undefined, payDayOf: (nominal: string) => string, n = 4) {
+  return payoutsBefore(payYm, dueDay, n).map((q, lead) => ({ ...q, planYm: q.ym, lead, date: payDayOf(bounds(q).start) }));
+}
+
+/** Какой пункт списка выбран сейчас (у старых долгов — по «аванс/зарплата»). */
+export const leadOf = (d: Pick<Debt, 'key' | 'dueDay' | 'lead'>, payYm: string) => {
+  if (d.lead !== undefined) return d.lead;
+  const q = planPeriodOf(d, payYm);
+  return Math.max(0, payoutsBefore(payYm, d.dueDay).findIndex((x) => x.ym === q.ym && x.key === q.key));
+};
 
 /** График по месяцам платежа, пока остаток не станет нулём (не больше 20 лет). Первый месяц — fromYm. */
 export function schedule(d: Pick<Debt, 'balance' | 'payment' | 'rate' | 'amounts'>, fromYm: string): DebtRow[] {
@@ -71,12 +97,13 @@ export function schedule(d: Pick<Debt, 'balance' | 'payment' | 'rate' | 'amounts
 
 /** С какого месяца платежа считать график: не раньше первого платежа и текущего месяца;
  *  если платёж этого месяца уже оплачен — со следующего. */
-export function scheduleStart(store: Pick<Store, 'money_months'>, d: Pick<Debt, 'id' | 'key' | 'firstYm' | 'dueDay'>) {
+export function scheduleStart(store: Pick<Store, 'money_months'>, d: Pick<Debt, 'id' | 'key' | 'firstYm' | 'dueDay' | 'lead'>) {
   const today = todayIso(), now = today.slice(0, 7);
   if (d.firstYm && d.firstYm > now) return d.firstYm;
   // Срок платежа этого месяца уже прошёл — график со следующего месяца.
   if (d.dueDay && Number(today.slice(8, 10)) > d.dueDay) return ymShift(now, 1);
-  const row = (monthOrNew(store, planYmOf(now, d.key, d.dueDay)).plan[d.key] || []).find((r) => r.id === debtRowId(d));
+  const q = planPeriodOf(d, now);
+  const row = (monthOrNew(store, q.ym).plan[q.key] || []).find((r) => r.id === debtRowId(d));
   return row?.paid ? ymShift(now, 1) : now;
 }
 
@@ -89,23 +116,23 @@ async function saveDebts(store: Store, debts: Debt[]) { await store.saveSettings
  *  (Новые месяцы строки долга не копируют — их ставит только график.) */
 async function putInPlan(store: Store, d: Debt) {
   const start = scheduleStart(store, d);
-  const rows = new Map(schedule(d, start).map((r) => [planYmOf(r.ym, d.key, d.dueDay), r.payment]));
+  const rows = new Map(schedule(d, start).map((r) => { const q = planPeriodOf(d, r.ym); return [q.ym, { key: q.key, sum: r.payment }] as const; }));
   // Текущие и будущие месяцы до первого платежа — без строки долга (если она туда попала раньше).
   const cur = periodOf(todayIso()).ym;
   const months = [...new Set([...rows.keys(), ...store.snapshot().money_months.map((m) => m.ym).filter((ym) => ym >= cur)])].sort();
   const id = debtRowId(d);
   for (const ym of months) {
-    const sum = rows.get(ym);
+    const sum = rows.get(ym)?.sum, key = rows.get(ym)?.key ?? d.key;
     const has = (['avans', 'zp'] as PayKey[]).some((k) => (monthOrNew(store.snapshot(), ym).plan[k] || []).some((r) => r.id === id));
     if (sum === undefined && !has) continue;
     await saveMonth(store, ym, (m) => {
-      for (const k of ['avans', 'zp'] as PayKey[]) if (k !== d.key || sum === undefined) m.plan[k] = (m.plan[k] || []).filter((r) => r.id !== id || r.paid);
+      for (const k of ['avans', 'zp'] as PayKey[]) if (k !== key || sum === undefined) m.plan[k] = (m.plan[k] || []).filter((r) => r.id !== id || r.paid);
       if (sum === undefined) return;
-      const list = m.plan[d.key] || [];
+      const list = m.plan[key] || [];
       const cur = list.find((r) => r.id === id);
       if (cur?.paid) return;
       const row: PlanRow = { id, name: d.name, sum, cat: 'Кредиты', paid: false, debt: d.id };
-      m.plan[d.key] = cur ? list.map((r) => (r.id === id ? { ...r, name: d.name, sum } : r)) : [...list, row];
+      m.plan[key] = cur ? list.map((r) => (r.id === id ? { ...r, name: d.name, sum } : r)) : [...list, row];
     });
   }
 }

@@ -9,7 +9,8 @@
 import type { useStore } from './store';
 import { parseIso, todayIso } from './dates';
 import { vacationPayments } from './payroll';
-import { TRANSFER } from './money';
+import { TRANSFER, type Period } from './money';
+import { saveMonth } from './moneyActions';
 import { debtOnPay, debtOnUnpay, unpaidRow } from './debts';
 import type { PlanRow } from './types';
 
@@ -105,4 +106,10 @@ export function expectedIncomes(store: Pick<Store, 'settings' | 'incomes'>): Bon
       rows: [{ id: 'reserve', name: 'Отложить', sum: amount, cat: TO_RESERVE, paid: false }] };
   });
   return [...shown, ...virtual].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** Заплатить платёж из премии или отпускных: строка уходит из выплаты в карточку поступления (только этот раз). */
+export async function moveRowToBonus(store: Store, p: Period, row: PlanRow, b: Bonus) {
+  await saveMonth(store, p.ym, (m) => { m.plan[p.key] = (m.plan[p.key] || []).filter((r) => r.id !== row.id); });
+  await saveBonusRow(store, b, { id: `${row.id}-${p.ym}${p.key}`, name: row.name, sum: row.sum, cat: row.cat, paid: false, ...(row.note ? { note: row.note } : {}) });
 }
