@@ -17,6 +17,7 @@ export type Debt = {
   firstYm?: string;         // месяц первого платежа (календарный, когда деньги уходят)
   dueDay?: number;          // до какого числа месяца внести платёж (по графику банка)
   lead?: number;            // с какой выплаты: 0 — ближайшая до срока, 1 — предыдущая и т. д.
+  moved?: Record<string, string>; // платёж месяца (ключ — месяц платежа) платится из премии или отпускных (id карточки)
   amounts?: Record<string, number>; // свой платёж в отдельные месяцы (ключ — месяц платежа)
   inPlan?: boolean;         // вписан в предстоящие платежи
   closed?: boolean;
@@ -116,7 +117,8 @@ async function saveDebts(store: Store, debts: Debt[]) { await store.saveSettings
  *  (Новые месяцы строки долга не копируют — их ставит только график.) */
 async function putInPlan(store: Store, d: Debt) {
   const start = scheduleStart(store, d);
-  const rows = new Map(schedule(d, start).map((r) => { const q = planPeriodOf(d, r.ym); return [q.ym, { key: q.key, sum: r.payment }] as const; }));
+  // Платёж месяца, перенесённый в премию или отпускные, в выплату не ставится (в графике остаётся).
+  const rows = new Map(schedule(d, start).filter((r) => !d.moved?.[r.ym]).map((r) => { const q = planPeriodOf(d, r.ym); return [q.ym, { key: q.key, sum: r.payment }] as const; }));
   // Текущие и будущие месяцы до первого платежа — без строки долга (если она туда попала раньше).
   const cur = periodOf(todayIso()).ym;
   const months = [...new Set([...rows.keys(), ...store.snapshot().money_months.map((m) => m.ym).filter((ym) => ym >= cur)])].sort();

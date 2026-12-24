@@ -6,7 +6,7 @@ import { absDate, addDays, cap1, iso, MON, MON_N, MON_SHORT, money, parseIso, pl
 import { bounds, cardBalance, cardTotal, nextPeriod, PAY, periodOf, prevPeriod, reserveState, rowCost, samePeriod, SAVING_CATS, TRANSFER, type PayKey, type Period } from '../lib/money';
 import { syncPreview } from '../lib/planSync';
 import { BonusCard, BonusSheet } from './Bonus';
-import { bonusHint, expectedIncomes, isVacation, moveRowToBonus, TO_LIVE, type Bonus } from '../lib/bonus';
+import { bonusHint, expectedIncomes, isVacation, moveDebtRowToBonus, moveRowToBonus, TO_LIVE, type Bonus } from '../lib/bonus';
 import { addIncome, confirmPayout, deleteExpense, deleteIncome, addBulkRows, deleteRow, monthOrNew, undoTransfer, moveRowTo, payoutFor, payoutHint, payRow, reserveIn, reserveOut, resetExpected, saveRow, saveRowForward, setExpected, syncForward, summaryFor, unconfirmPayout, unpayRow } from '../lib/moneyActions';
 import { payoutOptions, payYmOfDebt, saveDebt, setDebtAmount } from '../lib/debts';
 import { DEFAULT_PAYROLL, payDay } from '../lib/payroll';
@@ -504,6 +504,13 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
     const payYm = payYmOfDebt(debt, p);
     for (const o of payoutOptions(payYm, debt.dueDay, (n) => payDay(n, store.settings.payroll ?? DEFAULT_PAYROLL)))
       choices.push({ value: samePeriod(o, p) ? 'cur' : 'l' + o.lead, date: o.date, label: `${PAY[o.key].name} · ${absDate(o.date)}${o.lead === 0 ? ' (ближайшая до срока)' : ''} — ${payoutHint(store, o)}`, go: () => saveDebt(store, { ...debt, key: o.key, lead: o.lead }) });
+    // Премии и отпускные, которые приходят до срока этого платежа (и не раньше месяца назад) — только этот платёж.
+    const last = new Date(Number(payYm.slice(0, 4)), Number(payYm.slice(5, 7)), 0).getDate();
+    const dueDate = `${payYm}-${String(Math.min(debt.dueDay ?? last, last)).padStart(2, '0')}`;
+    const from = iso(addDays(parseIso(todayIso()), -31));
+    for (const b of expectedIncomes(store).filter((x) => x.date <= dueDate && x.date >= from))
+      choices.push({ value: 'b' + b.id, date: b.date, label: `${isVacation(b) ? '🏖' : '🎁'} ${b.name} · ${absDate(b.date)} — ${bonusHint(b)} (только этот платёж)`, go: () => moveDebtRowToBonus(store, p, row, b, payYm) });
+    choices.sort((a, b) => a.date.localeCompare(b.date));
   } else if (row) {
     let q = prevPeriod(prevPeriod(p));
     const periods: Period[] = [];
@@ -551,7 +558,7 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
             {choices.map((c) => <option key={c.value} value={c.value}>{c.value === 'cur' ? '✓ ' : ''}{c.label}</option>)}
           </select>
         </label>
-        <span className="mini">{debt ? 'Поменяется для всех платежей этого кредита.' : !once && forward ? 'Соседняя выплата того же месяца — и в следующих месяцах; другая выплата, премия или отпускные — только этот раз.' : 'Только этот раз.'}</span>
+        <span className="mini">{debt ? 'Аванс или зарплата — поменяется для всех платежей этого кредита. Премия или отпускные — только этот платёж: он уйдёт строкой в их карточку, остаток кредита уменьшится, когда отметишь его там.' : !once && forward ? 'Соседняя выплата того же месяца — и в следующих месяцах; другая выплата, премия или отпускные — только этот раз.' : 'Только этот раз.'}</span>
       </>}
       <div className="row">
         <button className="btn primary" type="button" disabled={!ok || busy} onClick={save}>{busy ? 'Сохраняю…' : 'Сохранить'}</button>

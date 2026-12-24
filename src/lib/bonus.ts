@@ -11,7 +11,7 @@ import { money, parseIso, todayIso } from './dates';
 import { vacationPayments } from './payroll';
 import { TRANSFER, type Period } from './money';
 import { saveMonth } from './moneyActions';
-import { debtOnPay, debtOnUnpay, unpaidRow } from './debts';
+import { debtOnPay, debtOnUnpay, saveDebt, unpaidRow } from './debts';
 import type { PlanRow } from './types';
 
 type Store = ReturnType<typeof useStore>;
@@ -66,13 +66,33 @@ export async function deleteBonusRow(store: Store, b: Bonus, row: PlanRow) {
   if (row.paid) await unpayBonusRow(store, b, row, false);
   const cur = list(store).find((x) => x.id === b.id) || b;
   await saveBonus(store, { ...cur, rows: cur.rows.filter((r) => r.id !== row.id) });
+  await releaseDebtMonth(store, row);
+}
+
+/** Платёж кредита за месяц вернулся из премии в график: снова встаёт в свою выплату. */
+async function releaseDebtMonth(store: Store, row: PlanRow) {
+  if (!row.debt || row.payoff !== false || !row.pay_ym) return;
+  const d = (store.settingsNow().debts || []).find((x) => x.id === row.debt);
+  if (!d?.moved?.[row.pay_ym]) return;
+  const moved = { ...d.moved }; delete moved[row.pay_ym];
+  await saveDebt(store, { ...d, moved });
+}
+
+/** Один платёж кредита (за месяц payYm) оплатить из премии или отпускных: из выплаты уходит, в карточке — строкой. */
+export async function moveDebtRowToBonus(store: Store, p: Period, row: PlanRow, b: Bonus, payYm: string) {
+  const d = (store.settingsNow().debts || []).find((x) => x.id === row.debt);
+  if (!d) return;
+  await saveMonth(store, p.ym, (m) => { m.plan[p.key] = (m.plan[p.key] || []).filter((r) => r.id !== row.id); });
+  await saveDebt(store, { ...d, moved: { ...d.moved, [payYm]: b.id } });
+  await saveBonusRow(store, b, { id: `${row.id}-${payYm}`, name: `${d.name} — платёж`, sum: row.sum, cat: 'Кредиты', paid: false, debt: d.id, payoff: false, pay_ym: payYm });
 }
 
 /** Отметить строку сделанной: платёж, перевод в резерв, на жизнь или погашение долга. */
 export async function payBonusRow(store: Store, b: Bonus, row: PlanRow, sum = row.sum) {
   const day = todayIso();
   // Строка-долг в премии — всегда полное погашение (как «Погасить полностью» в «Долгах»).
-  const extra = row.debt ? await debtOnPay(store, { ...row, payoff: true }, sum) : {};
+  // Строка-долг: обычный платёж по кредиту (payoff: false) или полное погашение (по умолчанию).
+  const extra = row.debt ? await debtOnPay(store, { ...row, payoff: row.payoff !== false }, sum) : {};
   if (row.cat === TO_RESERVE) await store.insert('incomes', { what: row.name, amount: sum, source: TRANSFER, got_on: day, target: 'reserve', plan_ref: ref(b, row.id) });
   else if (row.cat === TO_LIVE) await store.insert('incomes', { what: row.name, amount: sum, source: TRANSFER, got_on: day, target: 'live', plan_ref: liveRef(b, row.id) });
   else await store.insert('expenses', { what: row.name, amount: sum, category: row.debt ? 'Кредиты' : row.cat, wb: false, spent_on: day, kind: 'payment', plan_ref: ref(b, row.id), from_reserve: false });
@@ -84,7 +104,7 @@ export async function unpayBonusRow(store: Store, b: Bonus, row: PlanRow, save =
   else if (row.cat === TO_LIVE) await store.remove('incomes', { plan_ref: liveRef(b, row.id) });
   else await store.remove('expenses', { plan_ref: ref(b, row.id) });
   // Погашение снято — долг возвращается с прежним остатком.
-  if (row.debt) await debtOnUnpay(store, { ...row, payoff: true });
+  if (row.debt) await debtOnUnpay(store, { ...row, payoff: row.payoff !== false });
   if (save) await saveBonusRow(store, b, unpaidRow(row));
 }
 
@@ -116,10 +136,20 @@ export async function moveRowToBonus(store: Store, p: Period, row: PlanRow, b: B
 
 /** Строку премии (платёж или покупку) оплатить из другого: из аванса/зарплаты — встаёт туда разовым платежом,
  *  из другой премии или отпускных — переходит в их карточку. */
-export async function moveBonusRow(store: Store, b: Bonus, row: PlanRow, to: { period: Period } | { bonus: Bonus }) {
+export async function moveBonusRow(store: Store, b: Bonus, row: PlanRow, to: { period: Period } | { bonus: Bonus } | { back: true }) {
   if (row.paid) return;
   const cur = list(store).find((x) => x.id === b.id) || b;
   await saveBonus(store, { ...cur, rows: cur.rows.filter((r) => r.id !== row.id) });
+  // Платёж кредита: в другую премию — вместе с отметкой в кредите; иначе — обратно в график кредита.
+  if (row.debt && row.payoff === false) {
+    if ('bonus' in to) {
+      const d = (store.settingsNow().debts || []).find((x) => x.id === row.debt);
+      if (d && row.pay_ym) await saveDebt(store, { ...d, moved: { ...d.moved, [row.pay_ym]: to.bonus.id } });
+      await saveBonusRow(store, to.bonus, row);
+    } else await releaseDebtMonth(store, row);
+    return;
+  }
+  if ('back' in to) return;
   const moved: PlanRow = { id: row.id, name: row.name, sum: row.sum, cat: row.cat, paid: false, ...(row.note ? { note: row.note } : {}) };
   if ('bonus' in to) await saveBonusRow(store, to.bonus, moved);
   else await saveMonth(store, to.period.ym, (m) => { m.plan[to.period.key] = [...(m.plan[to.period.key] || []).filter((r) => r.id !== row.id), { ...moved, once: true }]; });

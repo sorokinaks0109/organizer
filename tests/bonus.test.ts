@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { findPayoff, payOffDebt, undoPayoff } from '../src/lib/debts';
 import { moveRowTo, payRow, unpayRow } from '../src/lib/moneyActions';
-import { expectedIncomes, moveBonusRow, moveRowToBonus, confirmBonus, payBonusRow, saveBonus, TO_LIVE, TO_RESERVE, unpayBonusRow, type Bonus } from '../src/lib/bonus';
+import { expectedIncomes, moveBonusRow, moveDebtRowToBonus, moveRowToBonus, confirmBonus, payBonusRow, saveBonus, TO_LIVE, TO_RESERVE, unpayBonusRow, type Bonus } from '../src/lib/bonus';
 import { reserveState, summarize } from '../src/lib/money';
 import type { Expense, Income, MoneyMonth, Settings } from '../src/lib/types';
 
@@ -153,5 +153,32 @@ describe('премия', () => {
     await moveBonusRow(s, st().bonuses![1], st().bonuses![1].rows[0], { period: { ym: '2026-12', key: 'avans' } });
     expect(st().bonuses![1].rows).toEqual([]);
     expect(db.money_months[0].plan.avans).toEqual([{ ...gift, once: true }]);
+  });
+
+  it('один платёж кредита — из премии: из выплаты уходит, не возвращается при пересчёте, галочка уменьшает остаток, «вернуть» ставит обратно', async () => {
+    const debt = { id: 'cr', name: 'Кредит', balance: 30000, balanceAt: '2026-12-01', payment: 10000, rate: null, key: 'zp' as const, inPlan: true, firstYm: '2027-01', dueDay: 16, lead: 0 };
+    const row = { id: 'debt-cr', name: 'Кредит', sum: 10000, cat: 'Кредиты', paid: false, debt: 'cr' };
+    const months: MoneyMonth[] = [{ ym: '2026-12', income: {}, got: {}, plan: { zp: [row] } }, { ym: '2027-01', income: {}, got: {}, plan: {} }];
+    const { s, db, st } = fakeStore({ debts: [debt], bonuses: [{ id: 'b', name: 'Премия', date: '2026-12-24', amount: 163000, got: true, rows: [] }] }, months);
+    const inZp = () => db.money_months.find((m) => m.ym === '2026-12')!.plan.zp!.filter((r) => r.id === 'debt-cr').length;
+    await moveDebtRowToBonus(s, { ym: '2026-12', key: 'zp' }, row, st().bonuses![0], '2027-01');
+    expect(inZp()).toBe(0);
+    expect(st().debts![0].moved).toEqual({ '2027-01': 'b' });
+    expect(st().bonuses![0].rows[0]).toMatchObject({ debt: 'cr', payoff: false, pay_ym: '2027-01', sum: 10000 });
+    // Пересчёт кредита (например, правка) январский платёж в зарплату 13 января не возвращает.
+    const { saveDebt } = await import('../src/lib/debts');
+    await saveDebt(s, st().debts![0]);
+    expect(inZp()).toBe(0);
+    // Галочка в премии: расход и остаток меньше, кредит не закрыт.
+    await payBonusRow(s, st().bonuses![0], st().bonuses![0].rows[0]);
+    expect(st().debts![0]).toMatchObject({ balance: 20000 });
+    expect(st().debts![0].closed).toBeFalsy();
+    await unpayBonusRow(s, st().bonuses![0], st().bonuses![0].rows[0]);
+    expect(st().debts![0].balance).toBe(30000);
+    // «Вернуть в выплату по графику» — строка снова в зарплате 13 января.
+    await moveBonusRow(s, st().bonuses![0], st().bonuses![0].rows[0], { back: true });
+    expect(st().bonuses![0].rows).toEqual([]);
+    expect(st().debts![0].moved).toEqual({});
+    expect(inZp()).toBe(1);
   });
 });
