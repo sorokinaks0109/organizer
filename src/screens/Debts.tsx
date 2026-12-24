@@ -8,6 +8,7 @@ import { payDay, DEFAULT_PAYROLL } from '../lib/payroll';
 import { applyBankSchedule, findPayoff, leadOf, planPeriodOf, payoutOptions, payOffDebt, undoPayoff, deleteDebt, saveDebt, schedule, scheduleStart, setDebtAmount, type Debt } from '../lib/debts';
 import { parseBankSchedule, usualPayment } from '../lib/bankSchedule';
 import { FileButton, useFileText } from '../components/FileText';
+import { payoutHint } from '../lib/moneyActions';
 import { Hero, Sheet, useToast } from '../components/ui';
 
 const monthYear = (ym: string) => ymTitle(ym).toLowerCase();
@@ -188,7 +189,7 @@ function DebtSheet({ debt, onClose }: { debt: Debt | null; onClose: () => void }
       </div>
       <span className="lbl-t">С какой выплаты платить{opts[0] ? ` платёж до ${dueLabel}` : ''}</span>
       <select className="field" value={sel} aria-label="С какой выплаты платить" onChange={(e) => setLead(Number(e.target.value))}>
-        {opts.map((o) => <option key={o.lead} value={o.lead}>{PAY[o.key].name} · {absDate(o.date)}{o.lead === 0 ? ' — ближайшая до срока' : ''}</option>)}
+        {opts.map((o) => <option key={o.lead} value={o.lead}>{PAY[o.key].name} · {absDate(o.date)}{o.lead === 0 ? ' (ближайшая до срока)' : ''} — {payoutHint(store, o)}</option>)}
       </select>
       <span className="mini">Так будет каждый месяц: та же по счёту выплата до срока.</span>
       {!dueDay && <span className="mini">Впиши срок из графика банка — тогда покажу точные даты выплат до него и платёж встанет в нужную выплату.</span>}

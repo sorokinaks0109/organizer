@@ -4,10 +4,11 @@ import { useStore } from '../lib/store';
 import { absDate, MON_SHORT, money, parseIso, todayIso } from '../lib/dates';
 import { bounds, nextPeriod, PAY, periodOf, prevPeriod, type Period } from '../lib/money';
 import { DEFAULT_PAYROLL, payDay } from '../lib/payroll';
-import { bonusSummary, expectedIncomes, isVacation, moveBonusRow, confirmBonus, deleteBonus, deleteBonusRow, payBonusRow, saveBonus, saveBonusRow, TO_LIVE, TO_RESERVE, unconfirmBonus, unpayBonusRow, type Bonus } from '../lib/bonus';
+import { bonusHint, bonusSummary, expectedIncomes, isVacation, moveBonusRow, confirmBonus, deleteBonus, deleteBonusRow, payBonusRow, saveBonus, saveBonusRow, TO_LIVE, TO_RESERVE, unconfirmBonus, unpayBonusRow, type Bonus } from '../lib/bonus';
 import type { PlanRow } from '../lib/types';
 import { CHECK, Sheet, useToast } from '../components/ui';
 import { usePlanCats } from './Money';
+import { payoutHint } from '../lib/moneyActions';
 
 const short = (d: string) => { const x = parseIso(d); return `${x.getDate()} ${MON_SHORT[x.getMonth()]}`; };
 const num = (s: string) => Number(s.replace(/\s/g, '').replace(',', '.'));
@@ -101,11 +102,11 @@ function BonusRowSheet({ b, row, onClose }: { b: Bonus; row: PlanRow | null; onC
   const [busy, setBusy] = useState(false);
   // «Из чего платить»: эта премия, другие премии и отпускные, ближайшие аванс и зарплата — только для платежа или покупки.
   const pr = store.settings.payroll ?? DEFAULT_PAYROLL;
-  const sources: { value: string; date: string; label: string; to?: { period: Period } | { bonus: Bonus } }[] = [{ value: 'cur', date: b.date, label: `${isVacation(b) ? '🏖' : '🎁'} ${b.name} · ${absDate(b.date)} — сейчас здесь` }];
+  const sources: { value: string; date: string; label: string; to?: { period: Period } | { bonus: Bonus } }[] = [{ value: 'cur', date: b.date, label: `✓ ${isVacation(b) ? '🏖' : '🎁'} ${b.name} · ${absDate(b.date)} — ${bonusHint(b)}` }];
   if (row && !row.paid && kind === 'pay') {
     let q = prevPeriod(periodOf(todayIso() > b.date ? todayIso() : b.date));
-    for (let i = 0; i < 8; i++) { const per = q, d = payDay(bounds(per).start, pr); sources.push({ value: `p${per.ym}${per.key}`, date: d, label: `${PAY[per.key].name} · ${absDate(d)}`, to: { period: per } }); q = nextPeriod(q); }
-    for (const x of expectedIncomes(store)) if (x.id !== b.id) sources.push({ value: 'b' + x.id, date: x.date, label: `${isVacation(x) ? '🏖' : '🎁'} ${x.name} · ${absDate(x.date)}`, to: { bonus: x } });
+    for (let i = 0; i < 8; i++) { const per = q, d = payDay(bounds(per).start, pr); sources.push({ value: `p${per.ym}${per.key}`, date: d, label: `${PAY[per.key].name} · ${absDate(d)} — ${payoutHint(store, per)}`, to: { period: per } }); q = nextPeriod(q); }
+    for (const x of expectedIncomes(store)) if (x.id !== b.id) sources.push({ value: 'b' + x.id, date: x.date, label: `${isVacation(x) ? '🏖' : '🎁'} ${x.name} · ${absDate(x.date)} — ${bonusHint(x)}`, to: { bonus: x } });
     sources.sort((a, c) => a.date.localeCompare(c.date));
   }
   const moveTo = async (v: string) => {

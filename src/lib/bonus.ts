@@ -7,7 +7,7 @@
 //  • «На жизнь» — при отметке добавляется к деньгам текущего периода;
 //  • debt — погасить долг полностью: долг закрывается, будущие платежи по нему исчезают.
 import type { useStore } from './store';
-import { parseIso, todayIso } from './dates';
+import { money, parseIso, todayIso } from './dates';
 import { vacationPayments } from './payroll';
 import { TRANSFER, type Period } from './money';
 import { saveMonth } from './moneyActions';
@@ -124,3 +124,6 @@ export async function moveBonusRow(store: Store, b: Bonus, row: PlanRow, to: { p
   if ('bonus' in to) await saveBonusRow(store, to.bonus, moved);
   else await saveMonth(store, to.period.ym, (m) => { m.plan[to.period.key] = [...(m.plan[to.period.key] || []).filter((r) => r.id !== row.id), { ...moved, once: true }]; });
 }
+
+/** Подсказка в списке: сумма поступления и сколько ещё не распределено. */
+export const bonusHint = (b: Bonus) => { const f = bonusSummary(b).free; return `${b.got ? '' : '≈'}${money(b.amount)}, ${f < 0 ? `не хватает ${money(-f)}` : `не распределено ${money(f)}`}`; };

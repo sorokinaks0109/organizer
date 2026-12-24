@@ -1,13 +1,13 @@
 // Деньги: вкладки «Сейчас» (баланс на карте, к оплате, траты), «План» (выплаты вперёд), «Итоги»; резерв и итоги по месяцам.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '../lib/store';
 import { useApp } from '../lib/context';
 import { absDate, addDays, cap1, iso, MON, MON_N, MON_SHORT, money, parseIso, plural, todayIso, WD, ymShift, ymTitle } from '../lib/dates';
-import { bounds, cardBalance, nextPeriod, PAY, periodOf, prevPeriod, reserveState, rowCost, samePeriod, SAVING_CATS, TRANSFER, type PayKey, type Period } from '../lib/money';
+import { bounds, cardBalance, cardTotal, nextPeriod, PAY, periodOf, prevPeriod, reserveState, rowCost, samePeriod, SAVING_CATS, TRANSFER, type PayKey, type Period } from '../lib/money';
 import { syncPreview } from '../lib/planSync';
 import { BonusCard, BonusSheet } from './Bonus';
-import { expectedIncomes, isVacation, moveRowToBonus, TO_LIVE, type Bonus } from '../lib/bonus';
-import { addIncome, confirmPayout, deleteExpense, deleteIncome, addBulkRows, deleteRow, monthOrNew, undoTransfer, moveRowTo, payoutFor, payRow, reserveIn, reserveOut, resetExpected, saveRow, saveRowForward, setExpected, syncForward, summaryFor, unconfirmPayout, unpayRow } from '../lib/moneyActions';
+import { bonusHint, expectedIncomes, isVacation, moveRowToBonus, TO_LIVE, type Bonus } from '../lib/bonus';
+import { addIncome, confirmPayout, deleteExpense, deleteIncome, addBulkRows, deleteRow, monthOrNew, undoTransfer, moveRowTo, payoutFor, payoutHint, payRow, reserveIn, reserveOut, resetExpected, saveRow, saveRowForward, setExpected, syncForward, summaryFor, unconfirmPayout, unpayRow } from '../lib/moneyActions';
 import { payoutOptions, payYmOfDebt, saveDebt, setDebtAmount } from '../lib/debts';
 import { DEFAULT_PAYROLL, payDay } from '../lib/payroll';
 import { parseBulk } from '../lib/bulk';
@@ -72,10 +72,15 @@ function NowTab() {
   const [bonusEdit, setBonusEdit] = useState<Bonus | null>(null);
   // На карте сейчас: от суммы, которую вписала сама, плюс-минус всё записанное после.
   const card = cardBalance(store.settings.card, store.incomes, store.expenses);
+  // Сверка, сделанная до этой версии, — переводим на новый способ, не меняя показанную сумму.
+  useEffect(() => {
+    const a = store.settings.card;
+    if (a && a.base === undefined && card !== null) store.saveSettings({ card: { ...a, amount: card, base: cardTotal(store.incomes, store.expenses) } });
+  }, [store.settings.card, card]); // eslint-disable-line react-hooks/exhaustive-deps
   const setCard = async () => {
     const actual = Number((check || '').replace(/\s/g, '').replace(',', '.'));
     if (!Number.isFinite(actual) || check === null || check.trim() === '') return;
-    await store.saveSettings({ card: { amount: actual, at: new Date().toISOString() } });
+    await store.saveSettings({ card: { amount: actual, at: new Date().toISOString(), base: cardTotal(store.incomes, store.expenses) } });
     setCheck(null);
     toast(card === null ? 'Записала — дальше считаю сама' : actual === card ? 'Сходится' : `Поправила: было ${money(card)}, стало ${money(actual)}`);
   };
@@ -498,15 +503,15 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
   if (row && debt) {
     const payYm = payYmOfDebt(debt, p);
     for (const o of payoutOptions(payYm, debt.dueDay, (n) => payDay(n, store.settings.payroll ?? DEFAULT_PAYROLL)))
-      choices.push({ value: samePeriod(o, p) ? 'cur' : 'l' + o.lead, date: o.date, label: `${PAY[o.key].name} · ${absDate(o.date)}${o.lead === 0 ? ' — ближайшая до срока' : ''}`, go: () => saveDebt(store, { ...debt, key: o.key, lead: o.lead }) });
+      choices.push({ value: samePeriod(o, p) ? 'cur' : 'l' + o.lead, date: o.date, label: `${PAY[o.key].name} · ${absDate(o.date)}${o.lead === 0 ? ' (ближайшая до срока)' : ''} — ${payoutHint(store, o)}`, go: () => saveDebt(store, { ...debt, key: o.key, lead: o.lead }) });
   } else if (row) {
     let q = prevPeriod(prevPeriod(p));
     const periods: Period[] = [];
     for (let i = 0; i < 9; i++) { periods.push(q); q = nextPeriod(q); }
-    for (const x of periods) choices.push({ value: samePeriod(x, p) ? 'cur' : `p${x.ym}${x.key}`, date: payDayOf(x), label: `${PAY[x.key].name} · ${absDate(payDayOf(x))}`, go: () => moveRowTo(store, p, row, x, forward && !once) });
+    for (const x of periods) choices.push({ value: samePeriod(x, p) ? 'cur' : `p${x.ym}${x.key}`, date: payDayOf(x), label: `${PAY[x.key].name} · ${absDate(payDayOf(x))} — ${payoutHint(store, x)}`, go: () => moveRowTo(store, p, row, x, forward && !once) });
     const from = bounds(periods[0]).start, to = bounds(periods[periods.length - 1]).end;
     for (const b of expectedIncomes(store).filter((b) => b.date >= from && b.date <= to))
-      choices.push({ value: 'b' + b.id, date: b.date, label: `${isVacation(b) ? '🏖' : '🎁'} ${b.name} · ${absDate(b.date)}`, go: () => moveRowToBonus(store, p, row, b) });
+      choices.push({ value: 'b' + b.id, date: b.date, label: `${isVacation(b) ? '🏖' : '🎁'} ${b.name} · ${absDate(b.date)} — ${bonusHint(b)}`, go: () => moveRowToBonus(store, p, row, b) });
     choices.sort((a, b) => a.date.localeCompare(b.date));
   }
   const choose = async (v: string) => {
@@ -543,7 +548,7 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
       {row && !row.paid && <>
         <label className="lbl" style={{ flex: 'none' }}>С какой выплаты платить{debt?.dueDay ? ` (срок — до ${debt.dueDay}-го)` : ''}
           <select className="field" value="cur" onChange={(e) => choose(e.target.value)}>
-            {choices.map((c) => <option key={c.value} value={c.value}>{c.label}{c.value === 'cur' ? ' — сейчас здесь' : ''}</option>)}
+            {choices.map((c) => <option key={c.value} value={c.value}>{c.value === 'cur' ? '✓ ' : ''}{c.label}</option>)}
           </select>
         </label>
         <span className="mini">{debt ? 'Поменяется для всех платежей этого кредита.' : !once && forward ? 'Соседняя выплата того же месяца — и в следующих месяцах; другая выплата, премия или отпускные — только этот раз.' : 'Только этот раз.'}</span>

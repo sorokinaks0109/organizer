@@ -100,7 +100,9 @@ export const todayPeriod = (today = iso(new Date())) => periodOf(today);
  *  + пришедшие выплаты, доходы, премии и отпускные (по факту прихода), взятое из резерва;
  *  − траты, оплаченные платежи, отложенное в резерв и копилки (кроме оплаченного прямо из резерва).
  *  Части премии «на жизнь» не прибавляются второй раз: премия уже вся на карте. */
-export type CardAnchor = { amount: number; at: string };
+// base — сумма всех движений по карте в момент сверки. Баланс = вписанная сумма + (движения сейчас − base):
+// так учитывается и новое, и удалённое или исправленное старое (сняла галочку с давно оплаченного — деньги вернулись).
+export type CardAnchor = { amount: number; at: string; base?: number };
 export function cardMove(x: { kind: 'income'; i: Income } | { kind: 'expense'; e: Expense }): number {
   if (x.kind === 'expense') return x.e.from_reserve ? 0 : -Number(x.e.amount);
   const i = x.i, amt = Number(i.amount);
@@ -109,8 +111,18 @@ export function cardMove(x: { kind: 'income'; i: Income } | { kind: 'expense'; e
   if (i.target === 'reserve' && i.source === TRANSFER && i.plan_ref?.startsWith('prem:')) return -amt;
   return 0;
 }
+/** Сумма всех движений по карте за всё время. */
+export function cardTotal(incomes: Income[], expenses: Expense[]) {
+  let t = 0;
+  for (const i of incomes) t += cardMove({ kind: 'income', i });
+  for (const e of expenses) t += cardMove({ kind: 'expense', e });
+  return Math.round(t * 100) / 100;
+}
+
 export function cardBalance(anchor: CardAnchor | null | undefined, incomes: Income[], expenses: Expense[]): number | null {
   if (!anchor) return null;
+  if (anchor.base !== undefined) return Math.round((anchor.amount + cardTotal(incomes, expenses) - anchor.base) * 100) / 100;
+  // Старая сверка (без base) — по времени записи.
   const t0 = Date.parse(anchor.at);
   const after = (c: string) => !c || Date.parse(c) > t0;
   let b = anchor.amount;

@@ -1,7 +1,7 @@
 // Действия с деньгами. Каждое меняет все связанные записи сразу:
 // оплатила платёж → строка плана отмечена и появился расход; пришла выплата → доход; отложила → копилка.
 import type { useStore } from './store';
-import { todayIso } from './dates';
+import { money, todayIso } from './dates';
 import { bounds, incomeRef, monthFrom, PAY, planRef, summarize, TRANSFER, type PayKey, type Period } from './money';
 import { avansForecast, DEFAULT_PAYROLL, payDay, payrollReady, vacationPayments, zpForecast, type Forecast } from './payroll';
 import type { Expense, Income, MoneyMonth, PlanRow, Wish } from './types';
@@ -260,4 +260,10 @@ export async function deleteExpense(store: Store, e: Expense) {
     await saveMonth(store, ym, (m) => { m.plan[key] = drop ? (m.plan[key] || []).filter((r) => r.id !== rowId) : (m.plan[key] || []).map((r) => (r.id === rowId ? unpaidRow(r) : r)); });
     if (was) await debtOnUnpay(store, was);
   }
+}
+
+/** Подсказка в списке «с какой выплаты»: сколько придёт и сколько после её платежей останется. */
+export function payoutHint(store: Store, q: Period) {
+  const s = summaryFor(store, q);
+  return `${s.received ? '' : '≈'}${money(s.expected)}, ${s.free < 0 ? `не хватает ${money(-s.free)}` : `свободно ${money(s.free)}`}`;
 }

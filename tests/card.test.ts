@@ -29,3 +29,17 @@ describe('баланс на карте', () => {
     expect(cardBalance(anchor, incomes, expenses)).toBe(10000 + 25474 - 8000 + 2000 + 68208 - 12000 - 3000 - 500);
   });
 });
+
+describe('баланс на карте: удаление и правка старого', () => {
+  it('сняла галочку с давно оплаченного платежа — деньги вернулись; поправила сумму старой траты — баланс изменился', async () => {
+    const { cardTotal } = await import('../src/lib/money');
+    const kv = exp({ amount: 12000, kind: 'payment', created_at: '2026-12-20T10:00:00Z' });
+    const coffee = exp({ amount: 500, created_at: '2026-12-20T11:00:00Z' });
+    const incomes = [inc({ amount: 60000, created_at: '2026-12-13T10:00:00Z' })];
+    const anchor = { amount: 30000, at: '2026-12-24T09:00:00Z', base: cardTotal(incomes, [kv, coffee]) };
+    expect(cardBalance(anchor, incomes, [kv, coffee])).toBe(30000);
+    expect(cardBalance(anchor, incomes, [coffee])).toBe(42000);                    // сняла галочку с квартплаты
+    expect(cardBalance(anchor, incomes, [kv, { ...coffee, amount: 800 }])).toBe(29700); // кофе был 800
+    expect(cardBalance(anchor, [], [kv, coffee])).toBe(-30000);                     // сняла отметку «аванс пришёл»
+  });
+});
