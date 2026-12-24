@@ -512,12 +512,16 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
       choices.push({ value: 'b' + b.id, date: b.date, label: `${isVacation(b) ? '🏖' : '🎁'} ${b.name} · ${absDate(b.date)} — ${bonusHint(b)} (только этот платёж)`, go: () => moveDebtRowToBonus(store, p, row, b, payYm) });
     choices.sort((a, b) => a.date.localeCompare(b.date));
   } else if (row) {
-    let q = prevPeriod(prevPeriod(p));
+    // От прошлой выплаты (не позже текущей, даже если платёж стоит далеко впереди) до шести выплат после этой.
+    const back = prevPeriod(prevPeriod(p)), now = prevPeriod(periodOf(todayIso()));
+    let q = bounds(now).start < bounds(back).start ? now : back;
+    let end = p; for (let i = 0; i < 6; i++) end = nextPeriod(end);
     const periods: Period[] = [];
-    for (let i = 0; i < 9; i++) { periods.push(q); q = nextPeriod(q); }
+    for (let i = 0; i < 30 && bounds(q).start <= bounds(end).start; i++) { periods.push(q); q = nextPeriod(q); }
     for (const x of periods) choices.push({ value: samePeriod(x, p) ? 'cur' : `p${x.ym}${x.key}`, date: payDayOf(x), label: `${PAY[x.key].name} · ${absDate(payDayOf(x))} — ${payoutHint(store, x)}`, go: () => moveRowTo(store, p, row, x, forward && !once) });
-    const from = bounds(periods[0]).start, to = bounds(periods[periods.length - 1]).end;
-    for (const b of expectedIncomes(store).filter((b) => b.date >= from && b.date <= to))
+    // Премии и отпускные — в этом промежутке, а пришедшие за последний месяц — всегда.
+    const from = bounds(periods[0]).start, to = bounds(periods[periods.length - 1]).end, recent = iso(addDays(parseIso(todayIso()), -31));
+    for (const b of expectedIncomes(store).filter((b) => (b.date >= from || b.date >= recent) && b.date <= to))
       choices.push({ value: 'b' + b.id, date: b.date, label: `${isVacation(b) ? '🏖' : '🎁'} ${b.name} · ${absDate(b.date)} — ${bonusHint(b)}`, go: () => moveRowToBonus(store, p, row, b) });
     choices.sort((a, b) => a.date.localeCompare(b.date));
   }
