@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { findPayoff, payOffDebt, undoPayoff } from '../src/lib/debts';
 import { moveRowTo, payRow, unpayRow } from '../src/lib/moneyActions';
-import { expectedIncomes, moveRowToBonus, confirmBonus, payBonusRow, saveBonus, TO_LIVE, TO_RESERVE, unpayBonusRow, type Bonus } from '../src/lib/bonus';
+import { expectedIncomes, moveBonusRow, moveRowToBonus, confirmBonus, payBonusRow, saveBonus, TO_LIVE, TO_RESERVE, unpayBonusRow, type Bonus } from '../src/lib/bonus';
 import { reserveState, summarize } from '../src/lib/money';
 import type { Expense, Income, MoneyMonth, Settings } from '../src/lib/types';
 
@@ -142,5 +142,16 @@ describe('премия', () => {
     await moveRowToBonus(s, { ym: '2026-12', key: 'avans' }, kv, st().bonuses![0]);
     expect(db.money_months[0].plan.avans).toEqual([]);
     expect(st().bonuses![0].rows).toEqual([{ id: 'kv-2026-12avans', name: 'Квартплата', sum: 9000, cat: 'Дом', paid: false }]);
+  });
+
+  it('покупку из премии можно перенести на аванс (разовым платежом) или в другую премию', async () => {
+    const gift = { id: 'g', name: 'Подарок Мите', sum: 22800, cat: 'Подарки и помощь', paid: false };
+    const { s, db, st } = fakeStore({ bonuses: [{ id: 'b1', name: 'Премия', date: '2026-12-24', amount: 163000, rows: [gift] }, { id: 'b2', name: 'Доплата', date: '2026-12-29', amount: 25474, rows: [] }] });
+    await moveBonusRow(s, st().bonuses![0], gift, { bonus: st().bonuses![1] });
+    expect(st().bonuses![0].rows).toEqual([]);
+    expect(st().bonuses![1].rows.map((r) => r.name)).toEqual(['Подарок Мите']);
+    await moveBonusRow(s, st().bonuses![1], st().bonuses![1].rows[0], { period: { ym: '2026-12', key: 'avans' } });
+    expect(st().bonuses![1].rows).toEqual([]);
+    expect(db.money_months[0].plan.avans).toEqual([{ ...gift, once: true }]);
   });
 });

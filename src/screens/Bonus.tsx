@@ -1,8 +1,10 @@
 // Премия в «Плане»: сколько ждём, пришла ли, и распределение — платежи, погашение долга, в резерв, на жизнь.
 import { useState } from 'react';
 import { useStore } from '../lib/store';
-import { MON_SHORT, money, parseIso, todayIso } from '../lib/dates';
-import { bonusSummary, isVacation, confirmBonus, deleteBonus, deleteBonusRow, payBonusRow, saveBonus, saveBonusRow, TO_LIVE, TO_RESERVE, unconfirmBonus, unpayBonusRow, type Bonus } from '../lib/bonus';
+import { absDate, MON_SHORT, money, parseIso, todayIso } from '../lib/dates';
+import { bounds, nextPeriod, PAY, periodOf, prevPeriod, type Period } from '../lib/money';
+import { DEFAULT_PAYROLL, payDay } from '../lib/payroll';
+import { bonusSummary, expectedIncomes, isVacation, moveBonusRow, confirmBonus, deleteBonus, deleteBonusRow, payBonusRow, saveBonus, saveBonusRow, TO_LIVE, TO_RESERVE, unconfirmBonus, unpayBonusRow, type Bonus } from '../lib/bonus';
 import type { PlanRow } from '../lib/types';
 import { CHECK, Sheet, useToast } from '../components/ui';
 import { usePlanCats } from './Money';
@@ -84,7 +86,7 @@ export function BonusSheet({ b, onClose }: { b: Bonus | null; onClose: () => voi
   );
 }
 
-const KINDS = [{ v: 'pay', t: 'Платёж или покупка' }, { v: 'debt', t: 'Погасить долг полностью' }, { v: 'reserve', t: 'Отложить в резерв' }, { v: 'live', t: 'На жизнь (к текущим деньгам)' }] as const;
+const KINDS = [{ v: 'pay', t: 'Платёж или покупка' }, { v: 'debt', t: 'Погасить долг полностью' }, { v: 'reserve', t: 'Отложить в резерв' }, { v: 'live', t: 'На жизнь (остаётся на карте)' }] as const;
 
 function BonusRowSheet({ b, row, onClose }: { b: Bonus; row: PlanRow | null; onClose: () => void }) {
   const store = useStore();
@@ -97,6 +99,20 @@ function BonusRowSheet({ b, row, onClose }: { b: Bonus; row: PlanRow | null; onC
   const [debt, setDebt] = useState(row?.debt || debts[0]?.id || '');
   const [memo, setMemo] = useState(row?.note || '');
   const [busy, setBusy] = useState(false);
+  // «Из чего платить»: эта премия, другие премии и отпускные, ближайшие аванс и зарплата — только для платежа или покупки.
+  const pr = store.settings.payroll ?? DEFAULT_PAYROLL;
+  const sources: { value: string; date: string; label: string; to?: { period: Period } | { bonus: Bonus } }[] = [{ value: 'cur', date: b.date, label: `${isVacation(b) ? '🏖' : '🎁'} ${b.name} · ${absDate(b.date)} — сейчас здесь` }];
+  if (row && !row.paid && kind === 'pay') {
+    let q = prevPeriod(periodOf(todayIso() > b.date ? todayIso() : b.date));
+    for (let i = 0; i < 8; i++) { const per = q, d = payDay(bounds(per).start, pr); sources.push({ value: `p${per.ym}${per.key}`, date: d, label: `${PAY[per.key].name} · ${absDate(d)}`, to: { period: per } }); q = nextPeriod(q); }
+    for (const x of expectedIncomes(store)) if (x.id !== b.id) sources.push({ value: 'b' + x.id, date: x.date, label: `${isVacation(x) ? '🏖' : '🎁'} ${x.name} · ${absDate(x.date)}`, to: { bonus: x } });
+    sources.sort((a, c) => a.date.localeCompare(c.date));
+  }
+  const moveTo = async (v: string) => {
+    const s = sources.find((x) => x.value === v);
+    if (!s?.to || !row) return;
+    setBusy(true); await moveBonusRow(store, b, row, s.to); onClose();
+  };
   const pickDebt = (id: string) => { setDebt(id); const d = debts.find((x) => x.id === id); if (d) { setName(`${d.name} — погасить`); setSum(String(d.balance)); } };
   const ok = !!name.trim() && num(sum) > 0 && (kind !== 'debt' || !!debt);
   const save = async () => {
@@ -121,6 +137,12 @@ function BonusRowSheet({ b, row, onClose }: { b: Bonus; row: PlanRow | null; onC
       </div>
       {kind === 'pay' && <label className="lbl" style={{ flex: 'none' }}>Категория<select className="field" value={cat} onChange={(e) => setCat(e.target.value)}>{cats.map((c) => <option key={c}>{c}</option>)}</select></label>}
       <label className="lbl" style={{ flex: 'none' }}>Примечание<input className="field" value={memo} placeholder="Например: вклад ГПБ на 4 мес. под СОГАЗ" onChange={(e) => setMemo(e.target.value)} /></label>
+      {sources.length > 1 && <>
+        <label className="lbl" style={{ flex: 'none' }}>Из чего платить
+          <select className="field" value="cur" disabled={busy} onChange={(e) => moveTo(e.target.value)}>{sources.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select>
+        </label>
+        <span className="mini">Выберешь аванс или зарплату — покупка уйдёт туда разовым платежом; другую премию или отпускные — в их карточку.</span>
+      </>}
       {row?.paid && <span className="mini">Уже отмечено. Чтобы поменять сумму или вид — сними галочку в карточке.</span>}
       <span className="mini">{kind === 'debt' ? 'Сумму досрочного погашения смотри в приложении банка. Галочка закроет долг: будущие платежи по нему исчезнут, в расходах появится эта сумма.'
         : kind === 'reserve' ? 'Галочка переведёт сумму в копилку «Резерв». Взять обратно — «Резерв» → «Взять на жизнь».'

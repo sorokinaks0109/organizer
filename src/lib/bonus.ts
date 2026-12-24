@@ -113,3 +113,14 @@ export async function moveRowToBonus(store: Store, p: Period, row: PlanRow, b: B
   await saveMonth(store, p.ym, (m) => { m.plan[p.key] = (m.plan[p.key] || []).filter((r) => r.id !== row.id); });
   await saveBonusRow(store, b, { id: `${row.id}-${p.ym}${p.key}`, name: row.name, sum: row.sum, cat: row.cat, paid: false, ...(row.note ? { note: row.note } : {}) });
 }
+
+/** Строку премии (платёж или покупку) оплатить из другого: из аванса/зарплаты — встаёт туда разовым платежом,
+ *  из другой премии или отпускных — переходит в их карточку. */
+export async function moveBonusRow(store: Store, b: Bonus, row: PlanRow, to: { period: Period } | { bonus: Bonus }) {
+  if (row.paid) return;
+  const cur = list(store).find((x) => x.id === b.id) || b;
+  await saveBonus(store, { ...cur, rows: cur.rows.filter((r) => r.id !== row.id) });
+  const moved: PlanRow = { id: row.id, name: row.name, sum: row.sum, cat: row.cat, paid: false, ...(row.note ? { note: row.note } : {}) };
+  if ('bonus' in to) await saveBonusRow(store, to.bonus, moved);
+  else await saveMonth(store, to.period.ym, (m) => { m.plan[to.period.key] = [...(m.plan[to.period.key] || []).filter((r) => r.id !== row.id), { ...moved, once: true }]; });
+}
