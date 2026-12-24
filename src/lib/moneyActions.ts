@@ -139,6 +139,17 @@ export async function moveRow(store: Store, p: Period, row: PlanRow, forward = f
   if (row.paid) await store.update('expenses', { plan_ref: planRef(p, row.id) }, { plan_ref: planRef({ ym: p.ym, key: to }, row.id) });
 }
 
+/** Платить с другой выплаты. Соседняя выплата того же месяца — как moveRow (можно и в следующих месяцах);
+ *  выплата другого месяца — только этот раз: строка уходит туда разовой, у постоянного платежа там своя строка остаётся. */
+export async function moveRowTo(store: Store, p: Period, row: PlanRow, to: Period, forward = false) {
+  if (to.ym === p.ym && to.key !== p.key) return moveRow(store, p, row, forward);
+  if (to.ym === p.ym && to.key === p.key) return;
+  const moved: PlanRow = { ...row, id: `${row.id}-${p.ym}${p.key}`, once: true, note: row.note || `перенесён с выплаты «${PAY[p.key].name}»` };
+  delete moved.debt;
+  await saveMonth(store, p.ym, (m) => { m.plan[p.key] = (m.plan[p.key] || []).filter((r) => r.id !== row.id); });
+  await saveMonth(store, to.ym, (m) => { m.plan[to.key] = [...(m.plan[to.key] || []).filter((r) => r.id !== moved.id), moved]; });
+}
+
 /** Повесить платёж на резерв (или снять). */
 export async function setReserve(store: Store, p: Period, rowId: string, on: boolean) {
   await saveMonth(store, p.ym, (m) => { m.plan[p.key] = (m.plan[p.key] || []).map((r) => (r.id === rowId ? { ...r, reserve: on } : r)); });

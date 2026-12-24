@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { findPayoff, payOffDebt, undoPayoff } from '../src/lib/debts';
-import { payRow, unpayRow } from '../src/lib/moneyActions';
+import { moveRowTo, payRow, unpayRow } from '../src/lib/moneyActions';
 import { expectedIncomes, confirmBonus, payBonusRow, saveBonus, TO_LIVE, TO_RESERVE, unpayBonusRow, type Bonus } from '../src/lib/bonus';
 import { reserveState, summarize } from '../src/lib/money';
 import type { Expense, Income, MoneyMonth, Settings } from '../src/lib/types';
@@ -121,5 +121,18 @@ describe('премия', () => {
     const payroll = { oklad: 98000, northPct: 60, ndflPct: 13, npo: 0, hoursMonThu: 8.2, hoursFri: 7.2, avgDaily: 3000, vacations: [{ start: '2026-08-10', end: '2026-08-23' }] };
     const incomes = [{ id: '1', what: 'Отпускные', amount: 36000, source: 'Отпускные', got_on: '2026-08-06', target: 'reserve', created_at: '' }] as Income[];
     expect(expectedIncomes({ settings: { payroll }, incomes })).toEqual([]);
+  });
+
+  it('платить с выплаты другого месяца — разово туда, у постоянного платежа там своя строка остаётся', async () => {
+    const kv = { id: 'kv', name: 'Квартплата', sum: 9000, cat: 'Дом', paid: false };
+    const months: MoneyMonth[] = [{ ym: '2026-12', income: {}, got: {}, plan: { zp: [kv] } }, { ym: '2027-01', income: {}, got: {}, plan: { avans: [kv] } }];
+    const { s, db } = fakeStore({}, months);
+    await moveRowTo(s, { ym: '2026-12', key: 'zp' }, kv, { ym: '2027-01', key: 'avans' });
+    const dec = db.money_months.find((m) => m.ym === '2026-12')!, jan = db.money_months.find((m) => m.ym === '2027-01')!;
+    expect(dec.plan.zp).toEqual([]);
+    expect(jan.plan.avans!.map((r) => [r.id, r.once ?? false])).toEqual([['kv', false], ['kv-2026-12zp', true]]);
+    // Та же выплата месяца — обычный перенос аванс ↔ зарплата.
+    await moveRowTo(s, { ym: '2027-01', key: 'avans' }, jan.plan.avans![0], { ym: '2027-01', key: 'zp' });
+    expect(db.money_months.find((m) => m.ym === '2027-01')!.plan.zp!.map((r) => r.id)).toEqual(['kv']);
   });
 });

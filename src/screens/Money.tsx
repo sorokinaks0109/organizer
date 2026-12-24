@@ -2,13 +2,14 @@
 import { useState } from 'react';
 import { useStore } from '../lib/store';
 import { useApp } from '../lib/context';
-import { addDays, cap1, iso, MON, MON_N, MON_SHORT, money, parseIso, plural, todayIso, WD, ymShift, ymTitle } from '../lib/dates';
+import { absDate, addDays, cap1, iso, MON, MON_N, MON_SHORT, money, parseIso, plural, todayIso, WD, ymShift, ymTitle } from '../lib/dates';
 import { bounds, cardBalance, nextPeriod, PAY, periodOf, prevPeriod, reserveState, rowCost, samePeriod, SAVING_CATS, TRANSFER, type PayKey, type Period } from '../lib/money';
 import { syncPreview } from '../lib/planSync';
 import { BonusCard, BonusSheet } from './Bonus';
 import { expectedIncomes, TO_LIVE, type Bonus } from '../lib/bonus';
-import { addIncome, confirmPayout, deleteExpense, deleteIncome, addBulkRows, deleteRow, monthOrNew, undoTransfer, moveRow, payoutFor, payRow, reserveIn, reserveOut, resetExpected, saveRow, saveRowForward, setExpected, syncForward, summaryFor, unconfirmPayout, unpayRow } from '../lib/moneyActions';
-import { payYmOf, setDebtAmount } from '../lib/debts';
+import { addIncome, confirmPayout, deleteExpense, deleteIncome, addBulkRows, deleteRow, monthOrNew, undoTransfer, moveRowTo, payoutFor, payRow, reserveIn, reserveOut, resetExpected, saveRow, saveRowForward, setExpected, syncForward, summaryFor, unconfirmPayout, unpayRow } from '../lib/moneyActions';
+import { payoutOptions, payYmOf, saveDebt, setDebtAmount } from '../lib/debts';
+import { DEFAULT_PAYROLL, payDay } from '../lib/payroll';
 import { parseBulk } from '../lib/bulk';
 import { DEFAULT_PLAN_CATS, DEFAULT_SPEND_CATS, INCOME_SOURCES, type Expense, type Income, type PlanRow } from '../lib/types';
 import { CHECK, Hero, Icon, Sheet, useToast } from '../components/ui';
@@ -487,6 +488,18 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
   const [busy, setBusy] = useState(false);
   const num = (s: string) => Number(s.replace(/\s/g, '').replace(',', '.'));
   const ok = !!name.trim() && num(sum) > 0;
+  // Кнопки «с какой выплаты»: у кредита — выплаты до его срока; у остальных — прошлая, эта и следующая.
+  const debt = row?.debt ? (store.settings.debts || []).find((d) => d.id === row.debt) : undefined;
+  const payDayOf = (q: Period) => payDay(bounds(q).start, store.settings.payroll ?? DEFAULT_PAYROLL);
+  const choices: Period[] = debt
+    ? payoutOptions(payYmOf(p.ym, p.key, debt.dueDay), debt.dueDay, (n) => payDay(n, store.settings.payroll ?? DEFAULT_PAYROLL)).map((o) => ({ ym: o.planYm, key: o.key })).reverse()
+    : [prevPeriod(p), p, nextPeriod(p)];
+  const choose = async (q: Period) => {
+    if (samePeriod(q, p) || !row) return;
+    if (debt) await saveDebt(store, { ...debt, key: q.key });
+    else await moveRowTo(store, p, row, q, forward && !once);
+    onClose();
+  };
   const save = async () => {
     if (!ok || busy) return;
     setBusy(true);
@@ -495,7 +508,7 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
     if (!next.paid) delete next.reserve;
     if (next.paid) next.paid_sum = num(paidSum) || next.sum;
     // Платёж по долгу: сумма меняется только в этом месяце, и график долга её учитывает.
-    if (row?.debt) { await saveRow(store, p, next); if (next.sum !== row.sum) await setDebtAmount(store, row.debt, payYmOf(p.ym, p.key), next.sum); }
+    if (row?.debt) { await saveRow(store, p, next); if (next.sum !== row.sum) await setDebtAmount(store, row.debt, payYmOf(p.ym, p.key, (store.settings.debts || []).find((d) => d.id === row.debt)?.dueDay), next.sum); }
     else if (forward && !once) await saveRowForward(store, p, next, !row); else await saveRow(store, p, next);
     onClose();
   };
@@ -512,10 +525,15 @@ export function RowSheet({ p, row, onClose, note }: { p: Period; row: PlanRow | 
       <label className="toggle-row"><input type="checkbox" className="check" checked={once} onChange={(e) => setOnce(e.target.checked)} /><span>Разовый<br /><small className="mini">в следующий месяц не переносится</small></span></label>
       {row?.debt && <span className="mini">Платёж по долгу: сумма поменяется только в этом месяце, график долга пересчитается.</span>}
       {!once && !row?.debt && <label className="toggle-row"><input type="checkbox" className="check" checked={forward} onChange={(e) => setForward(e.target.checked)} /><span>И в следующих месяцах<br /><small className="mini">{note || 'постоянный платёж: новая сумма, название и «с аванса / с зарплаты» — дальше тоже'}</small></span></label>}
+      {row && !row.paid && <>
+        <span className="lbl-t">С какой выплаты платить{debt?.dueDay ? ` (срок — до ${debt.dueDay}-го)` : ''}</span>
+        <div className="kinds" style={{ gridTemplateColumns: `repeat(${choices.length}, minmax(0, 1fr))` }}>
+          {choices.map((q) => <button key={q.ym + q.key} type="button" className="kind" aria-pressed={samePeriod(q, p)} onClick={() => choose(q)}>{PAY[q.key].name} {absDate(payDayOf(q))}<small>{samePeriod(q, p) ? 'сейчас здесь' : debt ? 'для всех платежей кредита' : q.ym === p.ym && !once && forward ? 'и в следующих месяцах' : 'только этот раз'}</small></button>)}
+        </div>
+      </>}
       <div className="row">
         <button className="btn primary" type="button" disabled={!ok || busy} onClick={save}>{busy ? 'Сохраняю…' : 'Сохранить'}</button>
         <span style={{ flex: 1 }} />
-        {row && <button className="btn" type="button" onClick={async () => { await moveRow(store, p, row, forward && !once && !row.debt); onClose(); }}>{p.key === 'avans' ? 'Платить с зарплаты' : 'Платить с аванса'}</button>}
         {/* Одна кнопка: с галочкой «И в следующих месяцах» — удалить совсем, без неё — только в этот раз. */}
         {row && <button className="btn ghost danger" type="button" onClick={async () => { await deleteRow(store, p, row, forward && !once && !row.debt); onClose(); }}>{once || row.debt ? 'Удалить' : forward ? 'Удалить совсем' : 'Убрать только в этот раз'}</button>}
       </div>

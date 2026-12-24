@@ -2,9 +2,10 @@
 import { useState } from 'react';
 import { useStore } from '../lib/store';
 import { useApp } from '../lib/context';
-import { money, todayIso, ymShift, ymTitle } from '../lib/dates';
+import { absDate, MON, money, todayIso, ymShift, ymTitle } from '../lib/dates';
 import { PAY, type PayKey } from '../lib/money';
-import { applyBankSchedule, findPayoff, payOffDebt, undoPayoff, deleteDebt, saveDebt, schedule, scheduleStart, setDebtAmount, type Debt } from '../lib/debts';
+import { payDay, DEFAULT_PAYROLL } from '../lib/payroll';
+import { applyBankSchedule, findPayoff, payoutOptions, payOffDebt, undoPayoff, deleteDebt, saveDebt, schedule, scheduleStart, setDebtAmount, type Debt } from '../lib/debts';
 import { parseBankSchedule, usualPayment } from '../lib/bankSchedule';
 import { FileButton, useFileText } from '../components/FileText';
 import { Hero, Sheet, useToast } from '../components/ui';
@@ -37,7 +38,7 @@ export function Debts() {
             <div className="bh"><h4>{d.name}</h4><button type="button" onClick={() => setEdit(d)}>изменить</button></div>
             <div className="kv"><span>Остаток</span><b>{money(d.balance)}</b></div>
             <div className="kv"><span>Платёж</span><span style={{ textAlign: 'right' }}>{money(d.payment)} в месяц{d.rate ? `, ${d.rate}%` : ''}</span></div>
-            <div className="kv"><span>Платить с</span><span>{PAY[d.key].name.toLowerCase()}</span></div>
+            <div className="kv"><span>Ближайший платёж</span><span style={{ textAlign: 'right' }}>{d.dueDay ? `до ${d.dueDay} ${MON[Number(start.slice(5, 7)) - 1]} · ` : ''}с выплаты «{PAY[d.key].name}» {absDate(payoutOptions(start, d.dueDay, (n) => payDay(n, store.settings.payroll ?? DEFAULT_PAYROLL)).find((o) => o.key === d.key)!.date)}</span></div>
             <div className="kv"><span>Первый платёж</span><span>{monthYear(start)}</span></div>
             <div className="kv"><span>Последний платёж</span><span>{stuck ? 'платёж не покрывает проценты' : last ? `${monthYear(last.ym)} · всего ${plan.length}` : '—'}</span></div>
             <div className="row">
@@ -148,11 +149,16 @@ function DebtSheet({ debt, onClose }: { debt: Debt | null; onClose: () => void }
   const [payment, setPayment] = useState(debt ? String(debt.payment) : '');
   const [rate, setRate] = useState(debt?.rate ? String(debt.rate) : '');
   const [key, setKey] = useState<PayKey>(debt?.key || 'zp');
+  const [due, setDue] = useState(debt?.dueDay ? String(debt.dueDay) : '');
+  const dueDay = Math.min(31, Math.max(1, Number(due) || 0)) || undefined;
   const [inPlan, setInPlan] = useState(debt?.inPlan ?? true);
   const [first, setFirst] = useState(debt?.firstYm || ymShift(todayIso().slice(0, 7), 1));
   const [busy, setBusy] = useState(false);
   const ok = name.trim() && num(balance) >= 0 && num(payment) > 0;
-  const preview = ok ? schedule({ balance: num(balance), payment: num(payment), rate: num(rate) || null, amounts: debt?.amounts }, scheduleStart(store, { key, id: debt?.id || 'new', firstYm: first })) : [];
+  const firstPay = scheduleStart(store, { key, id: debt?.id || 'new', firstYm: first, dueDay });
+  const opts = payoutOptions(firstPay, dueDay, (nominal) => payDay(nominal, store.settings.payroll ?? DEFAULT_PAYROLL));
+  const dueLabel = dueDay ? `${dueDay} ${MON[Number(firstPay.slice(5, 7)) - 1]}` : `конца ${MON[Number(firstPay.slice(5, 7)) - 1]}`;
+  const preview = ok ? schedule({ balance: num(balance), payment: num(payment), rate: num(rate) || null, amounts: debt?.amounts }, scheduleStart(store, { key, id: debt?.id || 'new', firstYm: first, dueDay })) : [];
   const save = async () => {
     if (!ok || busy) return;
     setBusy(true);
@@ -160,7 +166,7 @@ function DebtSheet({ debt, onClose }: { debt: Debt | null; onClose: () => void }
     await saveDebt(store, {
       id: debt?.id || crypto.randomUUID(), name: name.trim(), balance: b,
       balanceAt: debt && debt.balance === b ? debt.balanceAt : todayIso(),
-      payment: num(payment), rate: num(rate) || null, key, inPlan, closed: b <= 0, firstYm: first, amounts: debt?.amounts,
+      payment: num(payment), rate: num(rate) || null, key, inPlan, closed: b <= 0, firstYm: first, amounts: debt?.amounts, dueDay,
     });
     toast(inPlan && b > 0 ? 'Сохранено, платёж вписан в план' : 'Сохранено');
     onClose();
@@ -174,9 +180,15 @@ function DebtSheet({ debt, onClose }: { debt: Debt | null; onClose: () => void }
         <label className="lbl">Платёж в месяц, ₽<input className="field" inputMode="decimal" value={payment} onChange={(e) => setPayment(e.target.value)} /></label>
       </div>
       <label className="lbl" style={{ flex: 'none' }}>Ставка, % годовых (если есть)<input className="field" inputMode="decimal" value={rate} placeholder="0 — без процентов" onChange={(e) => setRate(e.target.value)} /></label>
-      <label className="lbl" style={{ flex: 'none' }}>Месяц первого платежа<input className="field" type="month" value={first} onChange={(e) => setFirst(e.target.value)} /></label>
-      <span className="lbl-t">С какой выплаты платить</span>
-      <div className="chips">{(['avans', 'zp'] as PayKey[]).map((k) => <button key={k} type="button" className="chip" aria-pressed={key === k} onClick={() => setKey(k)}>{PAY[k].name}</button>)}</div>
+      <div className="row">
+        <label className="lbl">Первый платёж — месяц<input className="field" type="month" value={first} onChange={(e) => setFirst(e.target.value)} /></label>
+        <label className="lbl">Внести до числа<input className="field" inputMode="numeric" value={due} placeholder="например, 16" onChange={(e) => setDue(e.target.value.replace(/\D/g, '').slice(0, 2))} /></label>
+      </div>
+      <span className="lbl-t">С какой выплаты платить{opts[0] ? ` платёж до ${dueLabel}` : ''}</span>
+      <div className="kinds" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+        {opts.map((o, i) => <button key={o.key} type="button" className="kind" aria-pressed={key === o.key} onClick={() => setKey(o.key)}>{PAY[o.key].name} {absDate(o.date)}<small>{i === 0 ? 'ближайшая до срока' : 'раньше, заранее'}</small></button>)}
+      </div>
+      {!dueDay && <span className="mini">Впиши срок из графика банка — тогда покажу точные даты выплат до него и платёж встанет в нужную выплату.</span>}
       <label className="toggle-row"><input type="checkbox" className="check" checked={inPlan} onChange={(e) => setInPlan(e.target.checked)} /><span>Вписать в предстоящие платежи<br /><small className="mini">появится в плане каждого месяца; оплатишь — остаток уменьшится сам</small></span></label>
       {preview.length > 0 && <span className="mini">Платежи с {monthYear(preview[0].ym)} по {monthYear(preview[preview.length - 1].ym)} · всего {preview.length}{num(rate) ? `, проценты всего ≈ ${money(preview.reduce((a, r) => a + r.interest, 0))}` : ''}</span>}
       {ok && !preview.length && num(balance) > 0 && <span className="err">Платёж не покрывает проценты — долг так не погасится.</span>}
