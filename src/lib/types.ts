@@ -38,6 +38,7 @@ export type Settings = {
   seeded?: boolean;
   /** Оклад, надбавки, график, отпуска — для прогноза аванса, зарплаты и отпускных. */
   payroll?: import('./payroll').Payroll;
+  card?: import('./money').CardAnchor;
   /** Ежедневный чек-лист здоровья. */
   health?: HealthItem[];
   subscriptions?: { prefix: string; total: number }[];

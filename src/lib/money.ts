@@ -94,3 +94,27 @@ export function monthFrom(prev: MoneyMonth | null | undefined, ym: string): Mone
 }
 
 export const todayPeriod = (today = iso(new Date())) => periodOf(today);
+
+/** Сколько сейчас на карте. Точка отсчёта — сумма, которую ты вписала сама («Поправить»), дальше органайзер
+ *  прибавляет и вычитает всё, что записано после неё:
+ *  + пришедшие выплаты, доходы, премии и отпускные (по факту прихода), взятое из резерва;
+ *  − траты, оплаченные платежи, отложенное в резерв и копилки (кроме оплаченного прямо из резерва).
+ *  Части премии «на жизнь» не прибавляются второй раз: премия уже вся на карте. */
+export type CardAnchor = { amount: number; at: string };
+export function cardMove(x: { kind: 'income'; i: Income } | { kind: 'expense'; e: Expense }): number {
+  if (x.kind === 'expense') return x.e.from_reserve ? 0 : -Number(x.e.amount);
+  const i = x.i, amt = Number(i.amount);
+  if (i.target === 'live') return i.source === TRANSFER && i.plan_ref?.startsWith('live:') ? 0 : amt;
+  // Строка премии «в резерв»: деньги уходят с карты в резерв.
+  if (i.target === 'reserve' && i.source === TRANSFER && i.plan_ref?.startsWith('prem:')) return -amt;
+  return 0;
+}
+export function cardBalance(anchor: CardAnchor | null | undefined, incomes: Income[], expenses: Expense[]): number | null {
+  if (!anchor) return null;
+  const t0 = Date.parse(anchor.at);
+  const after = (c: string) => !c || Date.parse(c) > t0;
+  let b = anchor.amount;
+  for (const i of incomes) if (after(i.created_at)) b += cardMove({ kind: 'income', i });
+  for (const e of expenses) if (after(e.created_at)) b += cardMove({ kind: 'expense', e });
+  return Math.round(b * 100) / 100;
+}

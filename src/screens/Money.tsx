@@ -1,12 +1,12 @@
-// Деньги: вкладки «Сейчас» (сколько в день, к оплате, траты), «План» (выплаты вперёд), «Итоги»; резерв и итоги по месяцам.
+// Деньги: вкладки «Сейчас» (баланс на карте, к оплате, траты), «План» (выплаты вперёд), «Итоги»; резерв и итоги по месяцам.
 import { useState } from 'react';
 import { useStore } from '../lib/store';
 import { useApp } from '../lib/context';
 import { addDays, cap1, iso, MON, MON_N, MON_SHORT, money, parseIso, plural, todayIso, WD, ymShift, ymTitle } from '../lib/dates';
-import { bounds, nextPeriod, PAY, periodOf, prevPeriod, reserveState, rowCost, samePeriod, SAVING_CATS, TRANSFER, type PayKey, type Period } from '../lib/money';
+import { bounds, cardBalance, nextPeriod, PAY, periodOf, prevPeriod, reserveState, rowCost, samePeriod, SAVING_CATS, TRANSFER, type PayKey, type Period } from '../lib/money';
 import { syncPreview } from '../lib/planSync';
 import { BonusCard, BonusSheet } from './Bonus';
-import { expectedIncomes } from '../lib/bonus';
+import { expectedIncomes, TO_LIVE, type Bonus } from '../lib/bonus';
 import { addIncome, confirmPayout, deleteExpense, deleteIncome, addBulkRows, deleteRow, monthOrNew, undoTransfer, moveRow, payoutFor, payRow, reserveIn, reserveOut, resetExpected, saveRow, saveRowForward, setExpected, syncForward, summaryFor, unconfirmPayout, unpayRow } from '../lib/moneyActions';
 import { payYmOf, setDebtAmount } from '../lib/debts';
 import { parseBulk } from '../lib/bulk';
@@ -34,7 +34,7 @@ let rememberedTab: Tab = 'now';
 /** Открыть «Деньги» сразу на нужной вкладке (например, из ленты дня — на «План»). */
 export const openMoneyTab = (t: Tab) => { rememberedTab = t; };
 
-/** Деньги — три вкладки: «Сейчас» (сколько в день, что оплатить, траты), «План» (лента выплат вперёд), «Итоги». */
+/** Деньги — три вкладки: «Сейчас» (баланс на карте, что оплатить, траты), «План» (лента выплат вперёд), «Итоги». */
 export function Money() {
   const [tab, setTabState] = useState<Tab>(rememberedTab);
   const setTab = (t: Tab) => { rememberedTab = t; setTabState(t); };
@@ -68,21 +68,25 @@ function NowTab() {
   const [allSpends, setAllSpends] = useState(false);
   const toast = useToast();
   const [check, setCheck] = useState<string | null>(null);
-  // Сколько по органайзеру сейчас на карте: пришедшая выплата и доходы минус оплаченное, траты и отложенное.
-  const onCard = Math.round((s.received ? s.expected : 0) + s.extra - s.paid - s.spent - s.saved);
-  const reconcile = async () => {
+  const [bonusEdit, setBonusEdit] = useState<Bonus | null>(null);
+  // На карте сейчас: от суммы, которую вписала сама, плюс-минус всё записанное после.
+  const card = cardBalance(store.settings.card, store.incomes, store.expenses);
+  const setCard = async () => {
     const actual = Number((check || '').replace(/\s/g, '').replace(',', '.'));
     if (!Number.isFinite(actual) || check === null || check.trim() === '') return;
-    const delta = Math.round(actual - onCard);
-    if (delta > 0) await store.insert('incomes', { what: 'Сверка с картой', amount: delta, source: ADJUST, got_on: today, target: 'live' });
-    if (delta < 0) await store.insert('expenses', { what: 'Сверка с картой', amount: -delta, category: ADJUST, wb: false, spent_on: today, kind: 'spend' });
+    await store.saveSettings({ card: { amount: actual, at: new Date().toISOString() } });
     setCheck(null);
-    toast(delta ? `Выровнено на ${delta > 0 ? '+' : '−'}${money(Math.abs(delta))}` : 'Сходится, ничего не меняла');
+    toast(card === null ? 'Записала — дальше считаю сама' : actual === card ? 'Сходится' : `Поправила: было ${money(card)}, стало ${money(actual)}`);
   };
   const nextStart = iso(addDays(parseIso(s.end), 1));
+  // Обещано с карты до следующей выплаты: неоплаченные платежи периода и неотмеченные строки пришедших премий (кроме «на жизнь»).
+  const bonusOut = expectedIncomes(store).filter((b) => b.got && b.date <= s.end).flatMap((b) => b.rows.filter((r) => !r.paid && r.cat !== TO_LIVE)).reduce((a, r) => a + r.sum, 0);
+  const reserved = s.left + bonusOut;
+  const free = (card ?? 0) + (!s.received ? po.amount : 0) - reserved;
 
   const inRange = (d: string) => d >= s.start && d <= s.end;
-  const incomes = store.incomes.filter((i) => inRange(i.got_on) && !i.plan_ref);
+  // Доходы периода: обычные и пришедшие премии/отпускные (переводы резерва и выплата — отдельно).
+  const incomes = store.incomes.filter((i) => inRange(i.got_on) && i.source !== TRANSFER && (!i.plan_ref || i.plan_ref.startsWith('prem:')));
   // Премии и отпускные этого периода — карточкой «Поступление» (пришло? куда направить).
   const extras = expectedIncomes(store).filter((b) => inRange(b.date) && (!b.got || b.rows.some((r) => !r.paid)));
   const spends = store.expenses.filter((e) => inRange(e.spent_on) && e.kind !== 'payment').sort((a, b) => (b.spent_on + b.created_at).localeCompare(a.spent_on + a.created_at));
@@ -90,26 +94,24 @@ function NowTab() {
   const byDay: [string, Expense[]][] = [];
   for (const e of shown) { const last = byDay[byDay.length - 1]; if (last && last[0] === e.spent_on) last[1].push(e); else byDay.push([e.spent_on, [e]]); }
   const open = s.rows.filter((r) => !r.paid), done = s.rows.filter((r) => r.paid);
-  const w = (v: number) => `${Math.max(0, (v / Math.max(s.income, s.planned + s.spent + s.saved, 1)) * 100).toFixed(2)}%`;
   const waiting = !s.received;
 
   return (
     <>
       <div className="wallet">
-        <span className="lbl-t">Можно тратить в день · {PAY[p.key].name.toLowerCase()} {short(s.start)} — {short(s.end)}</span>
-        <div className={'big-num' + (s.free < 0 ? ' neg' : '')}>{money(s.perDay)} <small>ещё {s.daysLeft} {plural(s.daysLeft, 'день', 'дня', 'дней')}, до {short(nextStart)}</small></div>
-        <div className="split" aria-hidden="true">
-          <i className="paid" style={{ width: w(s.paid) }} /><i className="pay" style={{ width: w(s.left) }} /><i className="sp" style={{ width: w(s.spent) }} /><i className="sv" style={{ width: w(s.saved) }} /><i className="fr" style={{ width: w(s.free) }} />
-        </div>
-        <div className="legend">
-          <div><span><i style={{ background: 'var(--d-blue)' }} />Платежи</span><b>{money(s.planned)}</b></div>
-          <div><span><i style={{ background: 'var(--d-orange)' }} />Траты</span><b>{money(s.spent + s.saved)}</b></div>
-          <div><span><i style={{ background: 'var(--ok)' }} />Свободно</span><b style={s.free < 0 ? { color: 'var(--danger)' } : undefined}>{money(s.free)}</b></div>
-        </div>
-        {s.free < 0 && <div className="alert"><b>Не хватает {money(-s.free)}.</b> Перенеси часть платежей на другую выплату{reserve.balance > 0 ? ` или возьми из резерва (там ${money(reserve.balance)})` : ''}.</div>}
+        <span className="lbl-t">На карте сейчас</span>
+        {card === null
+          ? <button type="button" className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={() => setCheck('')}>Впиши, сколько сейчас на карте</button>
+          : <button type="button" className={'big-num' + (card < 0 ? ' neg' : '')} style={{ background: 'none', border: 0, padding: 0, textAlign: 'left', color: 'inherit' }} onClick={() => setCheck(String(card))}>{money(card)} <small>✎ поправить</small></button>}
+        {card !== null && <>
+          {!s.received && po.amount > 0 && <div className="kv"><span>+ придёт {PAY[p.key].name.toLowerCase()} {short(po.date)}</span><b>{money(po.amount)}</b></div>}
+          <div className="kv"><span>− отложено на платежи до {short(s.end)}</span><b>{money(reserved)}</b></div>
+          <div className="kv" style={{ borderTop: '1px solid var(--line)', paddingTop: 6 }}><span>{free < 0 ? 'Не хватает до' : 'Свободно до'} {short(nextStart)}</span><b style={{ color: free < 0 ? 'var(--danger)' : 'var(--ok)' }}>{money(Math.abs(free))}</b></div>
+          {free < 0 && <div className="alert">Перенеси часть платежей на следующую выплату{reserve.balance > 0 ? ` или возьми из резерва (там ${money(reserve.balance)})` : ''}.</div>}
+        </>}
+        <span className="mini">Оплатила платёж или записала трату — баланс уменьшится сам. Не сходится с банком — нажми на сумму и впиши, сколько на самом деле.</span>
       </div>
 
-      <button type="button" className="btn ghost" style={{ alignSelf: 'flex-start', paddingInline: 0 }} onClick={() => setCheck(String(onCard))}>Сверить с картой ›</button>
       <div className="row" style={{ gap: 8 }}>
         <button type="button" className="addbtn" style={{ flex: 2 }} onClick={() => setSpend('new')}><Icon name="plus" w={2.4} />Трата</button>
         <button type="button" className="addbtn" style={{ flex: 1 }} onClick={() => setIncome('new')}><Icon name="plus" w={2.4} />Доход</button>
@@ -160,7 +162,7 @@ function NowTab() {
             <span className="sm" style={{ color: s.received ? 'var(--ok)' : undefined }}>{money(s.expected)}</span>
           </div>
           {incomes.map((i) => (
-            <button key={i.id} type="button" className="sprow inc" onClick={() => setIncome(i)}>
+            <button key={i.id} type="button" className="sprow inc" onClick={() => { const b = i.plan_ref?.startsWith('prem:') ? (store.settings.bonuses || []).find((x) => i.plan_ref === `prem:${x.id}:income`) : null; if (b) setBonusEdit(b); else setIncome(i); }}>
               <span className="ic">+</span>
               <span>{i.what}<small>{i.source} · {short(i.got_on)}{i.target === 'reserve' ? ' · в резерв' : i.target === 'wish' ? ' · в копилку' : ''}</small></span>
               <span className="sm">+{money(i.amount)}</span>
@@ -173,13 +175,13 @@ function NowTab() {
 
       {check !== null && (
         <Sheet open onClose={() => setCheck(null)}>
-          <h3>Сверить с картой</h3>
-          <span className="mini">По органайзеру сейчас на карте должно быть <b>{money(onCard)}</b>{s.received ? '' : ` (выплата «${PAY[p.key].name}» ещё не отмечена пришедшей)`}. Впиши, сколько на самом деле, без резерва и копилок. Разница запишется строкой «Сверка с картой» — в итоги она не попадает, а «можно тратить в день» пересчитается от настоящей суммы.</span>
-          <input className="field amount" inputMode="decimal" value={check} aria-label="Сколько на карте" onChange={(e) => setCheck(e.target.value)} />
-          {check.trim() !== '' && Number.isFinite(Number(check.replace(/\s/g, '').replace(',', '.'))) && <span className="mini">Разница: {money(Number(check.replace(/\s/g, '').replace(',', '.')) - onCard)}</span>}
-          <div className="row"><button className="btn primary" type="button" onClick={reconcile}>Выровнять</button><button className="btn ghost" type="button" onClick={() => setCheck(null)}>Отмена</button></div>
+          <h3>Сколько сейчас на карте</h3>
+          <span className="mini">Посмотри в приложении банка и впиши, сколько на карте — без резерва и копилок.{card !== null ? ` По органайзеру сейчас ${money(card)}.` : ''} Дальше органайзер сам прибавляет пришедшее и вычитает траты и оплаченные платежи.</span>
+          <input className="field amount" inputMode="decimal" value={check} aria-label="Сколько на карте" autoFocus onChange={(e) => setCheck(e.target.value)} />
+          <div className="row"><button className="btn primary" type="button" onClick={setCard}>Сохранить</button><button className="btn ghost" type="button" onClick={() => setCheck(null)}>Отмена</button></div>
         </Sheet>
       )}
+      {bonusEdit && <BonusSheet b={bonusEdit} onClose={() => setBonusEdit(null)} />}
       {payout && <PayoutSheet p={p} onClose={() => setPayout(false)} />}
       {income && <IncomeSheet key={income === 'new' ? 'new' : income.id ?? 'preset'} income={income === 'new' || !income.id ? null : income as Income} preset={income !== 'new' && !income.id ? income : undefined} onClose={() => setIncome(null)} />}
       {row && <RowSheet key={row === 'new' ? 'new' : row.id} p={p} row={row === 'new' ? null : row} onClose={() => setRow(null)} />}
@@ -356,7 +358,7 @@ function PlanCard({ q, onSheet }: { q: Period; onSheet: (what: 'payout' | 'new' 
       </>}
       <div className="kv" style={{ paddingTop: 6 }}>
         <span>{past ? 'Осталось' : s.free < 0 ? 'Не хватает' : 'Останется на жизнь'}</span>
-        <b style={s.free < 0 ? { color: 'var(--danger)' } : { color: 'var(--ok)' }}>{s.free < 0 ? money(-s.free) : `${money(s.free)} · ≈${money(s.free / s.days)} в день`}</b>
+        <b style={s.free < 0 ? { color: 'var(--danger)' } : { color: 'var(--ok)' }}>{s.free < 0 ? money(-s.free) : money(s.free)}</b>
       </div>
     </div>
   );
@@ -452,7 +454,7 @@ export function IncomeSheet({ income, preset, onClose }: { income: Income | null
       </div>
       <span className="lbl-t">Куда направить</span>
       <div className="target" role="group" aria-label="Куда направить">
-        <button type="button" aria-pressed={target === 'live'} onClick={() => setTarget('live')}>На жизнь сейчас<small>прибавится к «можно тратить в день»</small></button>
+        <button type="button" aria-pressed={target === 'live'} onClick={() => setTarget('live')}>На карту, на жизнь<small>прибавится к балансу на карте</small></button>
         <button type="button" aria-pressed={target === 'reserve'} onClick={() => setTarget('reserve')}>В резерв<small>отложить отдельно — возьмёшь, когда решишь</small></button>
         {wishes.length > 0 && <button type="button" aria-pressed={target === 'wish'} onClick={() => setTarget('wish')}>В копилку желания<small>сумма прибавится к накопленному</small></button>}
       </div>
@@ -592,7 +594,7 @@ export function Reserve() {
     if (!act) return;
     const n = Number(act.sum) || 0;
     if (!(n > 0)) return;
-    if (act.dir === 'out') { await reserveOut(store, n, act.what.trim() || 'Из резерва'); toast(`${money(n)} из резерва — прибавились к «можно тратить в день»`); }
+    if (act.dir === 'out') { await reserveOut(store, n, act.what.trim() || 'Из резерва'); toast(`${money(n)} из резерва — прибавились к балансу на карте`); }
     else { await reserveIn(store, n, act.what.trim() || 'Отложено из текущих'); toast(`${money(n)} отложено в резерв`); }
     setAct(null);
   };
